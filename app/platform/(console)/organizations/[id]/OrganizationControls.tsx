@@ -184,6 +184,19 @@ export function RescueAdminButton({ organizationId, adminId, email }: { organiza
 
 type SeatRow = { key: string; name: string; used: number; planLimit: number | null; mode: "plan" | "custom" | "unlimited"; limit: number | null };
 
+/**
+ * The "Limits" button and dialog for one club. It lives here, in a client
+ * file, because FormDialog's children is a function, which a server page
+ * cannot pass.
+ */
+export function ClinicSeatsDialog({ clinicId, name, seats }: { clinicId: string; name: string; seats: SeatRow[] }) {
+  return (
+    <FormDialog title={`Account limits · ${name}`} variant="secondary" size="sm" wide trigger="Limits">
+      {() => <ClinicSeatsForm clinicId={clinicId} seats={seats} />}
+    </FormDialog>
+  );
+}
+
 /** A club's account limits per role: its plan's, or its own when it buys more. */
 export function ClinicSeatsForm({ clinicId, seats }: { clinicId: string; seats: SeatRow[] }) {
   const [modes, setModes] = useState<Record<string, SeatRow["mode"]>>(Object.fromEntries(seats.map((s) => [s.key, s.mode])));

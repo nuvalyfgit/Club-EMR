@@ -4,7 +4,6 @@ import { ArrowLeft, Building2 } from "lucide-react";
 import { z } from "zod";
 import { DetailList, PageHeader, PageShell, Panel } from "@/components/app/page";
 import { DataTable } from "@/components/app/data-table";
-import { FormDialog } from "@/components/app/dialogs";
 import { StatusBadge } from "@/components/app/status-badge";
 import { requireOperator } from "@/lib/auth/platform-session";
 import { isProvisionerConfigured, withPlatform, withProvisioner } from "@/lib/db";
@@ -15,7 +14,7 @@ import { getClinicSeats } from "@/features/platform/seats.service";
 import { MODULES, isModuleKey } from "@/lib/access/modules";
 import { formatDate, formatDateTime, formatRelative, PLATFORM_TIMEZONE } from "@/lib/format";
 import {
-  ClinicSeatsForm,
+  ClinicSeatsDialog,
   ClubStatusControl,
   OrganizationContactForm,
   OrganizationPlanForm,
@@ -114,9 +113,7 @@ export default async function OrganizationDetailPage({ params }: { params: Promi
               cell: (c) =>
                 isPlatformAdmin ? (
                   <div className="flex justify-end gap-2">
-                    <FormDialog title={`Account limits · ${c.name}`} variant="secondary" size="sm" wide trigger="Limits">
-                      {() => <ClinicSeatsForm clinicId={c.id} seats={c.seats} />}
-                    </FormDialog>
+                    <ClinicSeatsDialog clinicId={c.id} name={c.name} seats={c.seats} />
                     <ClubStatusControl id={c.id} name={c.name} status={c.status} />
                   </div>
                 ) : null,
