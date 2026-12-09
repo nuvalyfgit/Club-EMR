@@ -4,7 +4,7 @@
 # end: the database with TLS, setup (roles, migrations, security policies, first
 # Super Admin), the web server's health and its three sign-in pages.
 #
-#   IMAGE_PREFIX=nuvaclub IMAGE_TAG=ci scripts/ops/smoke-test.sh
+#   IMAGE_PREFIX=nuvaclub IMAGE_TAG=ci bash scripts/ops/smoke-test.sh
 #
 #   IMAGE_PREFIX, IMAGE_TAG  the images to test (default nuvaclub / latest)
 #   PULL_POLICY              never (default: test local images) or always
@@ -39,7 +39,7 @@ step() { echo "==> $*"; }
 rnd() { openssl rand -hex 24; }
 
 step "Certificates and a throwaway .env"
-scripts/ops/make-db-certs.sh "$WORK/certs" > /dev/null
+bash scripts/ops/make-db-certs.sh "$WORK/certs" > /dev/null
 cat > "$WORK/.env" << EOF
 IMAGE_PREFIX=${IMAGE_PREFIX:-nuvaclub}
 IMAGE_TAG=${IMAGE_TAG:-latest}

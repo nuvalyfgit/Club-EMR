@@ -127,7 +127,7 @@ jobs:
           IMAGE_TAG: ci
           PULL_POLICY: never
           EXPECT_VERSION: ${{ steps.names.outputs.version }}
-        run: scripts/ops/smoke-test.sh
+        run: bash scripts/ops/smoke-test.sh
 
       - name: Push to GitHub Container Registry
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'

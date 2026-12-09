@@ -1,0 +1,6 @@
+# Shell scripts, Postgres config and Docker files run on Linux: always LF,
+# whatever the editor or git settings on a Windows laptop.
+*.sh            text eol=lf
+db/pg_hba.conf  text eol=lf
+Dockerfile      text eol=lf
+*.yml           text eol=lf
