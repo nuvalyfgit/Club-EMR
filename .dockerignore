@@ -1,0 +1,17 @@
+.git
+.github
+.gitignore
+.next
+node_modules
+coverage
+npm-debug.log
+*.md
+.env
+.env*.local
+.env.example
+docker-compose.yml
+Dockerfile
+_removed-emr
+docs
+tests
+docs

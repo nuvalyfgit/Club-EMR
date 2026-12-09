@@ -1,0 +1,279 @@
+// The permission matrix: every server action, called as every role.
+//
+// 1. Every function exported from a features/**/*.actions.ts file must be built
+//    with clinicAction()/adminAction()/platformAction() (except the explicit
+//    public list), so no action can skip the session/permission check.
+// 2. Each clinic action refuses - and audits - every role that lacks its
+//    permission, and lets roles that hold it through to input validation.
+// 3. Module-gated actions refuse clinics without the module.
+// 4. Admin panel: owner-only actions refuse other admins; module-gated admin
+//    actions refuse organisations without the module.
+// 5. Platform-Admin-only actions refuse plain operators.
+import fs from "fs";
+import path from "path";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { resolvePermissions, type Permission } from "@/lib/access/permissions";
+import { MODULE_KEYS, type ModuleKey } from "@/lib/access/modules";
+import { SYSTEM_ROLES, SYSTEM_ROLE_KEYS } from "@/lib/access/roles";
+import type { ActionMeta } from "@/lib/auth/actions";
+
+const state = vi.hoisted(() => ({
+  clinic: null as unknown,
+  operator: null as unknown,
+  admin: null as unknown,
+  denied: [] as unknown[],
+}));
+
+vi.mock("@/lib/auth/clinic-session", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/auth/clinic-session")>();
+  return {
+    ...actual,
+    getClinicSession: vi.fn(async () => state.clinic),
+    recordDenied: vi.fn(async (_ctx: unknown, action: string, details: unknown) => {
+      state.denied.push({ action, details });
+    }),
+  };
+});
+vi.mock("@/lib/auth/platform-session", () => ({ getOperatorSession: vi.fn(async () => state.operator) }));
+vi.mock("@/lib/auth/admin-session", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/auth/admin-session")>();
+  return { ...actual, getAdminSession: vi.fn(async () => state.admin) };
+});
+vi.mock("@/lib/auth/admin-auth", () => ({ adminSignIn: vi.fn(), adminSignOut: vi.fn(), updateAdminSession: vi.fn() }));
+vi.mock("@/lib/auth/clinic-auth", () => ({
+  clinicSignIn: vi.fn(),
+  clinicSignOut: vi.fn(),
+  updateClinicSession: vi.fn(),
+}));
+vi.mock("@/lib/auth/platform-auth", () => ({
+  platformSignIn: vi.fn(),
+  platformSignOut: vi.fn(),
+  updatePlatformSession: vi.fn(),
+}));
+vi.mock("@/lib/request", () => ({ getRequestMeta: vi.fn(async () => ({ ipAddress: null, userAgent: null })) }));
+vi.mock("next-auth", () => ({
+  default: vi.fn(() => ({ handlers: {}, auth: vi.fn(), signIn: vi.fn(), signOut: vi.fn(), unstable_update: vi.fn() })),
+  AuthError: class AuthError extends Error {},
+  CredentialsSignin: class CredentialsSignin extends Error {
+    code = "credentials";
+  },
+}));
+vi.mock("next/navigation", () => ({
+  redirect: vi.fn(),
+  forbidden: vi.fn(),
+  notFound: vi.fn(),
+}));
+vi.mock("@/lib/db", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/db")>();
+  return {
+    ...actual,
+    withPlatform: vi.fn(async (fn: (db: unknown) => unknown) => fn({})),
+    withClinic: vi.fn(async () => {
+      throw new Error("handler reached the database");
+    }),
+    withOrg: vi.fn(async (_scope: unknown, fn: (tx: unknown, enter: unknown) => unknown) => fn({}, async () => {})),
+  };
+});
+vi.mock("@/lib/audit", () => ({ recordAudit: vi.fn(), recordPlatformAudit: vi.fn(), recordOrgAudit: vi.fn() }));
+
+/** Actions that must be callable without a session (sign-in / sign-out). */
+const PUBLIC_ACTIONS = new Set([
+  "clinicSignInAction",
+  "clinicSignOutAction",
+  "operatorSignInAction",
+  "operatorSignOutAction",
+  "adminSignInAction",
+  "adminSignOutAction",
+  // Checks the admin session itself; stores only a cookie of the admin's own clubs.
+  "setClubSelectionAction",
+]);
+
+/** Member pages: no accounts. Each checks the club QR token, rate limits and the member cookie itself. */
+const MEMBER_ACTION_FILES = new Set(["features/member/member.actions.ts", "features/member/report.actions.ts"]);
+
+type Action = ((input?: unknown) => Promise<{ ok: boolean; error?: string }>) & { meta?: ActionMeta };
+
+function findActionFiles(dir: string): string[] {
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) return findActionFiles(full);
+    return entry.name.endsWith(".actions.ts") ? [full] : [];
+  });
+}
+
+const root = path.resolve(__dirname, "../..");
+const files = findActionFiles(path.join(root, "features"));
+
+async function loadActions() {
+  const actions: { file: string; name: string; fn: Action }[] = [];
+  for (const file of files) {
+    const mod = (await import(file)) as Record<string, unknown>;
+    for (const [name, value] of Object.entries(mod)) {
+      if (typeof value === "function") actions.push({ file: path.relative(root, file), name, fn: value as Action });
+    }
+  }
+  return actions;
+}
+
+function clinicSession(permissions: Iterable<string>, modules: Iterable<ModuleKey> = MODULE_KEYS) {
+  const moduleSet = new Set(modules);
+  return {
+    status: "ok",
+    ctx: {
+      clinicId: "00000000-0000-4000-8000-000000000001",
+      userId: "00000000-0000-4000-8000-000000000002",
+      mustChangePassword: false,
+      permissions: resolvePermissions(permissions, moduleSet),
+      modules: moduleSet,
+      roleKeys: [],
+    },
+  };
+}
+
+const PERMISSION_DENIED = "You don't have permission to do that.";
+const MODULE_DENIED = "This feature is not included in your plan.";
+
+function adminSession(over: Record<string, unknown> = {}) {
+  return {
+    status: "ok",
+    ctx: {
+      id: "00000000-0000-4000-8000-0000000000a1",
+      organizationId: "00000000-0000-4000-8000-0000000000a2",
+      orgName: "Org",
+      orgCode: "org",
+      email: "a@example.com",
+      name: "Admin",
+      isOwner: false,
+      allClubs: true,
+      canViewNutrition: false,
+      mustChangePassword: false,
+      mfaEnabled: false,
+      clubs: [],
+      modules: new Set(MODULE_KEYS),
+      maxClubs: null,
+      ...over,
+    },
+  };
+}
+
+beforeEach(() => {
+  state.denied = [];
+  state.clinic = null;
+  state.operator = null;
+  state.admin = null;
+});
+
+describe("server action registry", () => {
+  it("finds the action files", () => {
+    expect(files.length).toBeGreaterThan(3);
+  });
+
+  it("every exported action is wrapped with a permission check", async () => {
+    const unwrapped = (await loadActions())
+      .filter(({ file, name, fn }) => !fn.meta && !PUBLIC_ACTIONS.has(name) && !MEMBER_ACTION_FILES.has(file.replaceAll("\\", "/")))
+      .map(({ file, name }) => `${file}: ${name}`);
+    expect(unwrapped).toEqual([]);
+  });
+});
+
+describe("clinic actions × roles", async () => {
+  const actions = (await loadActions()).filter(({ fn }) => fn.meta?.kind === "clinic" && fn.meta.permission);
+
+  for (const { name, fn } of actions) {
+    const required = ([] as Permission[]).concat(fn.meta!.permission as Permission | Permission[]);
+
+    for (const roleKey of SYSTEM_ROLE_KEYS) {
+      const rolePermissions = new Set<string>(SYSTEM_ROLES[roleKey].permissions);
+      const allowed = required.every((p) => rolePermissions.has(p));
+
+      it(`${name} ${allowed ? "admits" : "refuses"} ${roleKey}`, async () => {
+        state.clinic = clinicSession(rolePermissions);
+        const result = await fn({});
+        if (allowed) {
+          expect(result.error).not.toBe(PERMISSION_DENIED);
+          expect(state.denied).toHaveLength(0);
+        } else {
+          expect(result).toMatchObject({ ok: false, error: PERMISSION_DENIED });
+          expect(state.denied).toHaveLength(1);
+        }
+      });
+    }
+  }
+
+  it("refuses everything without a session", async () => {
+    for (const { fn } of actions) {
+      state.clinic = { status: "signed_out" };
+      const result = await fn({});
+      expect(result.ok).toBe(false);
+    }
+  });
+});
+
+describe("module gating", async () => {
+  const gated = (await loadActions()).filter(({ fn }) => fn.meta?.kind === "clinic" && fn.meta.module);
+
+  it("module-gated actions name a real module", () => {
+    for (const { fn } of gated) expect(MODULE_KEYS).toContain(fn.meta!.module);
+  });
+
+  for (const { name, fn } of gated) {
+    it(`${name} needs the ${fn.meta!.module} module`, async () => {
+      state.clinic = clinicSession(
+        ([] as string[]).concat(fn.meta!.permission as string | string[]),
+        MODULE_KEYS.filter((m) => m !== fn.meta!.module),
+      );
+      expect(await fn({})).toMatchObject({ ok: false, error: MODULE_DENIED });
+    });
+  }
+});
+
+describe("platform actions", async () => {
+  const adminOnly = (await loadActions()).filter(({ fn }) => fn.meta?.kind === "platform" && fn.meta.role === "platform_admin");
+
+  it("has Platform-Admin-only actions", () => {
+    expect(adminOnly.length).toBeGreaterThan(0);
+  });
+
+  for (const { name, fn } of adminOnly) {
+    it(`${name} refuses a plain operator`, async () => {
+      state.operator = { status: "ok", ctx: { id: "op", role: "operator", mustChangePassword: false } };
+      expect(await fn({})).toMatchObject({ ok: false, error: "Only a Platform Admin can do that." });
+    });
+  }
+});
+
+describe("admin actions", async () => {
+  const actions = (await loadActions()).filter(({ fn }) => fn.meta?.kind === "admin");
+
+  it("has admin actions", () => {
+    expect(actions.length).toBeGreaterThan(10);
+  });
+
+  it("refuses everything without a session", async () => {
+    for (const { fn } of actions) {
+      state.admin = { status: "signed_out" };
+      expect((await fn({})).ok).toBe(false);
+    }
+  });
+
+  for (const { name, fn } of actions.filter(({ fn }) => fn.meta!.ownerOnly)) {
+    it(`${name} is for the owner only`, async () => {
+      state.admin = adminSession({ isOwner: false });
+      expect(await fn({})).toMatchObject({ ok: false, error: "Only the organisation owner can do that." });
+    });
+  }
+
+  for (const { name, fn } of actions.filter(({ fn }) => fn.meta!.module)) {
+    it(`${name} needs the ${fn.meta!.module} module`, async () => {
+      state.admin = adminSession({ isOwner: true, modules: new Set(MODULE_KEYS.filter((m) => m !== fn.meta!.module)) });
+      expect(await fn({})).toMatchObject({ ok: false, error: "This feature is not included in your plan." });
+    });
+  }
+
+  for (const { name, fn } of actions.filter(({ fn }) => fn.meta!.name !== "admin.changeOwnPassword")) {
+    it(`${name} waits for a pending password change`, async () => {
+      state.admin = adminSession({ isOwner: true, mustChangePassword: true });
+      expect(await fn({})).toMatchObject({ ok: false, error: "Please change your password before continuing." });
+    });
+  }
+});

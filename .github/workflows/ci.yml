@@ -1,0 +1,198 @@
+# Build in GitHub, deploy by pulling. The server never runs `npm` or `next build`.
+#
+#   verify   lint, types, unit + integration tests, migrations in sync, audit
+#   images   build the web and tools images, start them as the production stack
+#            and smoke-test it; on main, push them to ghcr.io
+#   deploy   on main: ask Dokploy to redeploy (it pulls the new images), then wait
+#            until the live site reports this commit
+#
+# Setup (once) is in docs/DEPLOYMENT.md: repository secrets DOKPLOY_URL,
+# DOKPLOY_API_KEY, DOKPLOY_COMPOSE_ID and variable APP_URL. Without them the
+# deploy job is skipped and images are still pushed.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# A newer push to the same branch or pull request replaces a running check.
+# Deploys never overlap and are never cancelled half-way (see the deploy job).
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: 22
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: nuvaclub
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+
+    env:
+      DATABASE_OWNER_URL: postgres://postgres:postgres@localhost:5432/nuvaclub
+      DATABASE_URL: postgres://medflow_app:ci-app@localhost:5432/nuvaclub
+      PLATFORM_DATABASE_URL: postgres://medflow_platform:ci-platform@localhost:5432/nuvaclub
+      PROVISIONER_DATABASE_URL: postgres://medflow_provisioner:ci-provisioner@localhost:5432/nuvaclub
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run test:integration
+      - name: Migrations are in sync with the schema
+        run: |
+          npx drizzle-kit generate --name ci-check
+          if [ -n "$(git status --porcelain -- db/migrations)" ]; then
+            git status --short -- db/migrations
+            echo "::error::The schema changed without a migration. Run npm run db:generate and commit the result."
+            exit 1
+          fi
+      - run: npm audit --omit=dev --audit-level=high
+
+  images:
+    runs-on: ubuntu-latest
+    needs: verify
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Image names
+        id: names
+        run: |
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          echo "prefix=ghcr.io/${owner}/nuvaclub" >> "$GITHUB_OUTPUT"
+          echo "version=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      # Built once into the runner's Docker, tested, then pushed as-is: the
+      # images on the server are the ones that passed the smoke test.
+      - name: Build tools image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: tools
+          load: true
+          tags: nuvaclub-tools:ci
+          cache-from: type=gha,scope=tools
+          cache-to: type=gha,mode=max,scope=tools
+
+      - name: Build web image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: runner
+          load: true
+          tags: nuvaclub-web:ci
+          build-args: APP_VERSION=${{ steps.names.outputs.version }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,mode=max,scope=web
+
+      - name: Smoke test the production stack
+        env:
+          IMAGE_PREFIX: nuvaclub
+          IMAGE_TAG: ci
+          PULL_POLICY: never
+          EXPECT_VERSION: ${{ steps.names.outputs.version }}
+        run: scripts/ops/smoke-test.sh
+
+      - name: Push to GitHub Container Registry
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          PREFIX: ${{ steps.names.outputs.prefix }}
+          VERSION: ${{ steps.names.outputs.version }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          for name in web tools; do
+            for tag in "sha-$VERSION" latest; do
+              docker tag "nuvaclub-$name:ci" "$PREFIX-$name:$tag"
+              docker push --quiet "$PREFIX-$name:$tag"
+            done
+          done
+          {
+            echo "### Images pushed"
+            echo "- \`$PREFIX-web:sha-$VERSION\` (also \`latest\`)"
+            echo "- \`$PREFIX-tools:sha-$VERSION\` (also \`latest\`)"
+            echo ""
+            echo "Roll back by setting \`IMAGE_TAG=sha-<commit>\` in Dokploy and redeploying."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    runs-on: ubuntu-latest
+    needs: images
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    timeout-minutes: 20
+    # One deploy at a time, in order; a running deploy is never cancelled.
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    env:
+      DOKPLOY_URL: ${{ secrets.DOKPLOY_URL }}
+      DOKPLOY_API_KEY: ${{ secrets.DOKPLOY_API_KEY }}
+      DOKPLOY_COMPOSE_ID: ${{ secrets.DOKPLOY_COMPOSE_ID }}
+      APP_URL: ${{ vars.APP_URL }}
+
+    steps:
+      - name: Ask Dokploy to redeploy
+        if: env.DOKPLOY_URL != '' && env.DOKPLOY_API_KEY != '' && env.DOKPLOY_COMPOSE_ID != ''
+        run: |
+          code=$(curl -sS -o response.txt -w '%{http_code}' -X POST "${DOKPLOY_URL%/}/api/compose.deploy" \
+            -H "x-api-key: $DOKPLOY_API_KEY" -H "Content-Type: application/json" \
+            -d "{\"composeId\":\"$DOKPLOY_COMPOSE_ID\"}")
+          if [ "$code" -lt 200 ] || [ "$code" -ge 300 ]; then
+            echo "::error::Dokploy refused the deploy (HTTP $code)."; cat response.txt; exit 1
+          fi
+          echo "Dokploy accepted the deploy."
+
+      - name: Skipped (Dokploy not configured)
+        if: env.DOKPLOY_URL == '' || env.DOKPLOY_API_KEY == '' || env.DOKPLOY_COMPOSE_ID == ''
+        run: echo "::notice::Images were pushed, but DOKPLOY_URL, DOKPLOY_API_KEY or DOKPLOY_COMPOSE_ID is not set, so nothing was deployed. See docs/DEPLOYMENT.md."
+
+      - name: Wait for the live site to run this commit
+        if: env.APP_URL != '' && env.DOKPLOY_URL != '' && env.DOKPLOY_API_KEY != '' && env.DOKPLOY_COMPOSE_ID != ''
+        run: |
+          want="${GITHUB_SHA::7}"
+          for i in $(seq 1 60); do
+            body=$(curl -s --max-time 10 "${APP_URL%/}/api/health" || true)
+            if echo "$body" | grep -q "\"version\":\"$want\""; then
+              echo "Live: $body"; exit 0
+            fi
+            echo "Waiting ($i/60): ${body:-no response}"
+            sleep 10
+          done
+          echo "::error::The site did not report version $want within 10 minutes. Check the deployment log in Dokploy."
+          exit 1
