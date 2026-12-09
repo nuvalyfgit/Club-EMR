@@ -20,6 +20,8 @@ RUN npm ci
 
 # 2. Database tooling (used by the compose "setup" service)
 FROM base AS tools
+# bash and openssl for the compose "certs" service (scripts/ops/ensure-db-certs.sh).
+RUN apk add --no-cache bash openssl
 COPY --from=deps /app/node_modules ./node_modules
 COPY package.json tsconfig.json ./
 COPY db ./db

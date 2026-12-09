@@ -14,13 +14,15 @@ x-platform-url: &platform-url postgres://medflow_platform:${PLATFORM_DB_PASSWORD
 x-provisioner-url: &provisioner-url postgres://medflow_provisioner:${PROVISIONER_DB_PASSWORD:?Set PROVISIONER_DB_PASSWORD in .env}@db:5432/${POSTGRES_DB:-nuvaclub}
 
 # Every connection to the database is TLS, and the app checks the database's
-# certificate against our own CA. Make the certificates once with
-# scripts/ops/make-db-certs.sh (docs/OPERATIONS.md, "Database TLS").
+# certificate against our own CA. The "certs" service makes the certificates on
+# the first `up`, keeps them after that and renews them before they expire.
+# They live in the volume nuvaclub_certs, or in the folder DB_CERTS_DIR names
+# (set it to read ca.crt from the host, e.g. for the db:* scripts).
 x-db-tls: &db-tls
   DATABASE_SSL: verify-full
   DATABASE_SSL_CA: /certs/ca.crt
 
-x-ca-mount: &ca-mount ${DB_CERTS_DIR:-./certs}/ca.crt:/certs/ca.crt:ro
+x-certs-mount: &certs-mount ${DB_CERTS_DIR:-nuvaclub_certs}:/certs:ro
 
 # Container logs rotate at 20 MB x 10 files per service (~200 MB cap). Ship
 # them elsewhere for longer retention; see docs/OPERATIONS.md.
@@ -31,6 +33,20 @@ x-logging: &logging
     max-file: "10"
 
 services:
+  # Runs once per `up`, before the database: makes or renews the certificates.
+  certs:
+    logging: *logging
+    image: nuvaclub-tools
+    build:
+      context: .
+      target: tools
+    # Root only for this one step: a new Docker volume belongs to root.
+    user: "0:0"
+    restart: "no"
+    command: ["bash", "scripts/ops/ensure-db-certs.sh", "/certs"]
+    volumes:
+      - ${DB_CERTS_DIR:-nuvaclub_certs}:/certs
+
   db:
     logging: *logging
     image: postgres:16-alpine
@@ -45,14 +61,13 @@ services:
     # TLS on, TLS 1.2 at least, and db/pg_hba.conf refuses any network
     # connection without it. Postgres insists its key is private to it, so the
     # mounted certificate is copied in and handed to the postgres user before
-    # the normal entrypoint starts. If the certificate files are missing, Docker
-    # mounts empty directories in their place, so check for real files first.
+    # the normal entrypoint starts.
     entrypoint:
       - /bin/sh
       - -c
       - >-
         { test -f /certs/server.crt && test -f /certs/server.key; } ||
-        { echo "NuvaLyf database: TLS certificates not found. Run scripts/ops/make-db-certs.sh on the server and set DB_CERTS_DIR to that folder (docs/OPERATIONS.md, Database TLS)." >&2; exit 1; } &&
+        { echo "NuvaLyf database: TLS certificates not found in /certs. The certs service makes them; check its log." >&2; exit 1; } &&
         mkdir -p /var/lib/postgresql/tls &&
         cp /certs/server.crt /certs/server.key /var/lib/postgresql/tls/ &&
         chown -R postgres:postgres /var/lib/postgresql/tls &&
@@ -69,8 +84,7 @@ services:
         -c "log_line_prefix=%m [%p] %q%u@%d from %h "
     volumes:
       - nuvaclub_data:/var/lib/postgresql/data
-      - ${DB_CERTS_DIR:-./certs}/server.crt:/certs/server.crt:ro
-      - ${DB_CERTS_DIR:-./certs}/server.key:/certs/server.key:ro
+      - *certs-mount
       - ./db/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
     healthcheck:
       # Checks the server, not POSTGRES_DB: setup creates that database if it is missing.
@@ -78,6 +92,9 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+    depends_on:
+      certs:
+        condition: service_completed_successfully
 
   # Runs once per `docker compose up`: creates the runtime DB roles, applies
   # migrations + security policies, and creates the first Super Admin.
@@ -98,7 +115,7 @@ services:
       PLATFORM_ADMIN_EMAIL: ${PLATFORM_ADMIN_EMAIL:-}
       PLATFORM_ADMIN_PASSWORD: ${PLATFORM_ADMIN_PASSWORD:-}
     volumes:
-      - *ca-mount
+      - *certs-mount
     depends_on:
       db:
         condition: service_healthy
@@ -145,7 +162,7 @@ services:
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_FROM: ${SMTP_FROM:-}
     volumes:
-      - *ca-mount
+      - *certs-mount
     depends_on:
       setup:
         condition: service_completed_successfully
@@ -153,3 +170,5 @@ services:
 volumes:
   # Its own volume: never the EMR's medflow_data or the v1 postgres_data.
   nuvaclub_data:
+  # Database TLS certificates (see the certs service).
+  nuvaclub_certs:
