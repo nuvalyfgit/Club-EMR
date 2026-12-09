@@ -1,21 +1,11 @@
-# Local use only. `docker compose up` loads this file automatically: it builds
-# the images from this checkout (instead of pulling them from the registry) and
+# Local use only. `docker compose up` loads this file automatically and
 # publishes the app and database on this machine. Deployments that name the
-# compose file explicitly (Dokploy: `-f docker-compose.yml`) skip it, pull the
-# images GitHub Actions built, and reach the app through their reverse proxy.
+# compose file explicitly (Dokploy: `-f docker-compose.yml`) skip it and reach
+# the app through their reverse proxy.
 services:
   db:
     ports:
       - "127.0.0.1:${DB_PORT:-5432}:5432"
-  setup:
-    build:
-      context: .
-      target: tools
-    pull_policy: build
   web:
-    build:
-      context: .
-      target: runner
-    pull_policy: build
     ports:
       - "127.0.0.1:${WEB_PORT:-3000}:3000"

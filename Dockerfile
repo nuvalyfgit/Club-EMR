@@ -5,8 +5,8 @@
 #   runner (default) - the Next.js server, standalone output only
 #   tools            - DB tooling: roles, migrations, security policies, first Super Admin
 #
-# Production images are built by GitHub Actions (.github/workflows/ci.yml) and
-# pulled by the server; nothing is built on the server. See docs/DEPLOYMENT.md.
+# Built on the server by `docker compose up --build` (Dokploy, every deploy).
+# GitHub Actions builds the same images to test them. See docs/DEPLOYMENT.md.
 
 FROM node:22-alpine AS base
 RUN apk add --no-cache libc6-compat

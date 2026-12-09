@@ -4,15 +4,9 @@ name: nuvaclub
 
 # Configuration comes from a .env file next to this one - copy .env.example.
 #
-# Images: the server never builds. GitHub Actions builds and tests both images
-# and pushes them to GitHub's registry; `up` pulls them (pull_policy: always,
-# so a moved tag such as "latest" is fetched again). Set in the environment:
-#   IMAGE_PREFIX  ghcr.io/<github-owner>/nuvaclub  (images <prefix>-web, <prefix>-tools)
-#   IMAGE_TAG     latest, or sha-<commit> to pin or roll back
-# Locally, docker-compose.override.yml builds them from source instead.
-# docs/DEPLOYMENT.md has the whole setup.
-x-image-pull: &image-pull
-  pull_policy: ${PULL_POLICY:-always}
+# Images: built from this checkout by `docker compose up --build` (Dokploy does
+# this on every deploy). The "tools" target runs setup, "runner" is the app.
+# Both share the dependency layers, so the second costs almost nothing.
 
 x-owner-url: &owner-url postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-nuvaclub}
 x-app-url: &app-url postgres://medflow_app:${APP_DB_PASSWORD:?Set APP_DB_PASSWORD in .env}@db:5432/${POSTGRES_DB:-nuvaclub}
@@ -90,8 +84,10 @@ services:
   # Never deletes data.
   setup:
     logging: *logging
-    image: ${IMAGE_PREFIX:-nuvaclub}-tools:${IMAGE_TAG:-latest}
-    <<: *image-pull
+    image: nuvaclub-tools
+    build:
+      context: .
+      target: tools
     restart: "no"
     environment:
       <<: *db-tls
@@ -109,8 +105,14 @@ services:
 
   web:
     logging: *logging
-    image: ${IMAGE_PREFIX:-nuvaclub}-web:${IMAGE_TAG:-latest}
-    <<: *image-pull
+    image: nuvaclub-web
+    build:
+      context: .
+      target: runner
+      args:
+        # Reported by /api/health. Optional: set it to the commit to see which
+        # build is live.
+        APP_VERSION: ${APP_VERSION:-dev}
     restart: unless-stopped
     # Reached through the platform's reverse proxy (Dokploy/Traefik, Caddy,
     # nginx) on the Docker network, so no host port is published: the host's

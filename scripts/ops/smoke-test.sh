@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
-# Starts the production stack (docker-compose.yml only, no override) from images
-# that are already built, in a throwaway compose project, and checks it end to
-# end: the database with TLS, setup (roles, migrations, security policies, first
-# Super Admin), the web server's health and its three sign-in pages.
+# Starts the production stack (docker-compose.yml only, no override) from the
+# images nuvaclub-web and nuvaclub-tools, already built, in a throwaway compose
+# project, and checks it end to end: the database with TLS, setup (roles,
+# migrations, security policies, first Super Admin), the web server's health
+# and its three sign-in pages.
 #
-#   IMAGE_PREFIX=nuvaclub IMAGE_TAG=ci bash scripts/ops/smoke-test.sh
+#   docker compose -f docker-compose.yml build && bash scripts/ops/smoke-test.sh
 #
-#   IMAGE_PREFIX, IMAGE_TAG  the images to test (default nuvaclub / latest)
-#   PULL_POLICY              never (default: test local images) or always
 #   EXPECT_VERSION           if set, /api/health must report this version
 #   SMOKE_DIR                where to put the temporary certificates and .env
 #                            (default: mktemp). On Windows use a C:/... path.
@@ -41,9 +40,6 @@ rnd() { openssl rand -hex 24; }
 step "Certificates and a throwaway .env"
 bash scripts/ops/make-db-certs.sh "$WORK/certs" > /dev/null
 cat > "$WORK/.env" << EOF
-IMAGE_PREFIX=${IMAGE_PREFIX:-nuvaclub}
-IMAGE_TAG=${IMAGE_TAG:-latest}
-PULL_POLICY=${PULL_POLICY:-never}
 DB_CERTS_DIR=$WORK/certs
 POSTGRES_PASSWORD=$(rnd)
 APP_DB_PASSWORD=$(rnd)
@@ -61,7 +57,7 @@ EOF
 
 step "Starting $(compose config --images | tr '\n' ' ')"
 # Waits for the database to be healthy and for setup to finish; fails if setup fails.
-compose up -d --quiet-pull
+compose up -d --no-build
 
 setup_id="$(compose ps -aq setup)"
 [[ "$(docker inspect -f '{{.State.ExitCode}}' "$setup_id")" == "0" ]] || { echo "setup did not exit cleanly" >&2; exit 1; }

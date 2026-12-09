@@ -112,7 +112,7 @@ Every variable is documented in [.env.example](.env.example). The important ones
 | [docs/club/STAFF-GUIDE.md](docs/club/STAFF-GUIDE.md) | How each person uses it: owner, admin, manager, reception, coach, member |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Developers: panels, scoping, data model |
 | [docs/SECURITY.md](docs/SECURITY.md) | Security model and accepted risks |
-| [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Build in GitHub Actions, deploy on Dokploy, roll back |
+| [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Deploy on Dokploy (builds on the server), roll back |
 | [docs/OPERATIONS.md](docs/OPERATIONS.md) | Configuration, TLS, backups, monitoring |
 
 The EMR code this was forked from is archived in `_removed-emr/` (not built, not served). It can be deleted once you no longer need it for reference.
