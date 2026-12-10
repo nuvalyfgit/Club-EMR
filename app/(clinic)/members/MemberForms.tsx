@@ -9,6 +9,9 @@ import { FormDialog } from "@/components/app/dialogs";
 import { ActionForm, Field, SelectInput, SubmitButton, TextArea, TextInput } from "@/components/app/form";
 import { addMemberAction, updateMemberAction } from "@/features/club/members.actions";
 import { sellPackageAction } from "@/features/club/billing.actions";
+import { MAX_START_DAYS_AHEAD, packageEndsOn } from "@/features/billing/billing-rules";
+import { formatDate } from "@/lib/format";
+import { addDaysToDateString } from "@/lib/time";
 
 export const METHOD_OPTIONS: Record<string, string> = { cash: "Cash", upi: "UPI", card: "Card", bank_transfer: "Bank transfer", other: "Other" };
 const SEX_OPTIONS = [
@@ -158,6 +161,9 @@ export function PaymentFields({ methods, referenceRequired, defaultAmount, amoun
 
 export type PlanOption = { id: string; name: string; price: string; paidVisits: number; freeVisits: number; validityDays: number };
 
+/** A date-only string for display: "12 Dec 2026". */
+const day = (d: string) => formatDate(d, "UTC");
+
 export function SellPackageDialog({
   memberId,
   plans,
@@ -165,6 +171,9 @@ export function SellPackageDialog({
   referenceRequired,
   currencySymbol,
   discountNote,
+  today,
+  defaultStart,
+  runningEndsOn,
   label = "Sell package",
 }: {
   memberId: string;
@@ -173,14 +182,34 @@ export function SellPackageDialog({
   referenceRequired: boolean;
   currencySymbol: string;
   discountNote: string;
+  /** The club's today (YYYY-MM-DD). */
+  today: string;
+  /** Today, or the day after the running package ends when the club's renewal rule says so. */
+  defaultStart: string;
+  /** Last day of the package the member is using today, if any. */
+  runningEndsOn: string | null;
   label?: string;
 }) {
   const [planId, setPlanId] = useState(plans[0]?.id ?? "");
   const [discount, setDiscount] = useState("");
+  const [startsOn, setStartsOn] = useState(defaultStart);
   const plan = plans.find((p) => p.id === planId);
   const total = plan ? Math.max(0, Number(plan.price) - (Number(discount) || 0)) : 0;
+  const validStart = /^\d{4}-\d{2}-\d{2}$/.test(startsOn);
+  const endsOn = plan && validStart ? packageEndsOn(startsOn, plan.validityDays) : null;
+  let startNote: string | undefined;
+  if (validStart && endsOn) {
+    startNote = `Valid ${day(startsOn)} to ${day(endsOn)}.`;
+    if (endsOn < today) startNote = `Starting then, it would have ended on ${day(endsOn)}. Choose a later date.`;
+    else if (runningEndsOn && startsOn <= runningEndsOn) {
+      startNote +=
+        startsOn <= today
+          ? " The current package ends today; its unused visits move by the club's carry-over rule."
+          : ` The current package ends on ${day(addDaysToDateString(startsOn, -1))}; its unused visits move by the club's carry-over rule.`;
+    }
+  }
   return (
-    <FormDialog trigger={label} title="Sell a package" description="The package starts by the club's renewal rule once it is paid." wide>
+    <FormDialog trigger={label} title="Sell a package" description="Valid from the start date you choose. It can be used once it is paid, by the club's rule." wide>
       {(close) => (
         <ActionForm action={sellPackageAction} successMessage="Package sold" onSuccess={close}>
           <input type="hidden" name="memberId" value={memberId} />
@@ -194,6 +223,9 @@ export function SellPackageDialog({
                 label: `${p.name} · ${currencySymbol}${Number(p.price)} · ${p.paidVisits}${p.freeVisits ? `+${p.freeVisits} free` : ""} visits · ${p.validityDays} days`,
               }))}
             />
+          </Field>
+          <Field label="Starts on" name="startsOn" required hint={startNote}>
+            <TextInput name="startsOn" type="date" required value={startsOn} max={addDaysToDateString(today, MAX_START_DAYS_AHEAD)} onChange={(e) => setStartsOn(e.target.value)} />
           </Field>
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="Discount" name="discount" hint={discountNote}>

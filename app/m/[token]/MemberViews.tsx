@@ -191,6 +191,8 @@ export type StatusData = {
   packageName: string | null;
   visitsLeft: number | null;
   validUntil: string | null;
+  /** Set when the package has not started yet. */
+  startsOn: string | null;
   alerts: string[];
   requireCode: boolean;
   reconsentText: string | null;
@@ -261,7 +263,14 @@ export function StatusView({ qrToken, status }: { qrToken: string; status: Statu
           <div className="mt-3 flex items-end justify-between gap-4">
             <div>
               <p className="text-lg font-semibold text-zinc-900 dark:text-white">{status.packageName}</p>
-              {status.validUntil && <p className="text-sm text-zinc-500">Valid until {status.validUntil}</p>}
+              {status.startsOn ? (
+                <p className="text-sm text-zinc-500">
+                  Starts on {status.startsOn}
+                  {status.validUntil ? `, valid until ${status.validUntil}` : ""}
+                </p>
+              ) : (
+                status.validUntil && <p className="text-sm text-zinc-500">Valid until {status.validUntil}</p>
+              )}
             </div>
             <div className="text-right">
               <p className="text-4xl font-bold text-zinc-900 dark:text-white">{status.visitsLeft}</p>

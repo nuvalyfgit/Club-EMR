@@ -11,8 +11,9 @@ import { AppError } from "@/lib/errors";
 import { notifyLive } from "@/lib/live";
 import { fromMinor, toMinor } from "@/lib/money";
 import { nextCounter } from "@/features/clubs/club.service";
-import { activateSubscription, lockSubscription, type PlanSnapshot } from "./subscriptions.service";
-import { discountPercent, financialYear, formatInvoiceNumber, invoiceTotals, shouldActivate } from "./billing-rules";
+import { formatDate } from "@/lib/format";
+import { activateSubscription, lockSubscription, settleExpired, type PlanSnapshot } from "./subscriptions.service";
+import { discountPercent, financialYear, formatInvoiceNumber, invoiceTotals, planPackageStart, shouldActivate, type StartRefusal } from "./billing-rules";
 
 export type Invoice = typeof invoices.$inferSelect;
 export type Actor = { type: "staff" | "admin"; id: string };
@@ -49,9 +50,19 @@ async function newInvoiceNumber(tx: Tx, club: { id: string; code: string }, rule
 
 export type PaymentInput = { amount: string; method: string; reference?: string; note?: string };
 
+/** A date-only string (YYYY-MM-DD) for messages: "12 Dec 2026". */
+const day = (d: string) => formatDate(d, "UTC");
+
+function startRefusalMessage(r: StartRefusal): string {
+  if (r.reason === "too_far") return `Choose a start date up to ${day(r.latest)}.`;
+  if (r.reason === "ended") return `Starting then, this package would have ended on ${day(r.endsOn)}. Choose a later date.`;
+  return `This member already has a package from ${day(r.other.startsOn)} to ${day(r.other.endsOn)}. Choose a date after it.`;
+}
+
 /**
  * Sells a package: a subscription waiting for payment, its invoice and,
- * optionally, a first payment. The package activates by the club's rule.
+ * optionally, a first payment. The package activates by the club's rule,
+ * valid from `startsOn` (reception's choice, today by default).
  */
 export async function sellPackage(
   tx: Tx,
@@ -59,6 +70,8 @@ export async function sellPackage(
     club: { id: string; code: string };
     memberId: string;
     planId: string;
+    /** YYYY-MM-DD. Omitted: the club's renewal rule decides when it activates. */
+    startsOn?: string;
     discount: string;
     discountReason?: string;
     payment?: PaymentInput;
@@ -73,6 +86,19 @@ export async function sellPackage(
   if (member.status === "blocked") throw new AppError("This member is blocked.");
   const [plan] = await tx.select().from(membershipPlans).where(eq(membershipPlans.id, input.planId)).limit(1);
   if (!plan || !plan.isActive) throw new AppError("Choose an active package.");
+
+  if (input.startsOn) {
+    await settleExpired(tx, member.id, input.today, input.rules);
+    const active = await tx
+      .select({ id: subscriptions.id, startsOn: subscriptions.startsOn, endsOn: subscriptions.endsOn })
+      .from(subscriptions)
+      .where(and(eq(subscriptions.memberId, member.id), eq(subscriptions.status, "active")));
+    const check = planPackageStart({ today: input.today, validityDays: plan.validityDays, rule: input.rules["packages.renewalStarts"], requested: input.startsOn, active });
+    if (!check.ok) {
+      const message = startRefusalMessage(check.refusal);
+      throw new AppError(message, { startsOn: message });
+    }
+  }
 
   assertDiscountAllowed({ price: plan.price, discount: input.discount, rules: input.rules, canDiscountAbove: input.canDiscountAbove, isAdmin: input.actor.type === "admin", reason: input.discountReason });
   const totals = invoiceTotals({
@@ -93,7 +119,7 @@ export async function sellPackage(
 
   const [sub] = await tx
     .insert(subscriptions)
-    .values({ clinicId: input.club.id, memberId: member.id, planId: plan.id, status: "pending_payment", planSnapshot: snapshot, createdBy: input.actor.id })
+    .values({ clinicId: input.club.id, memberId: member.id, planId: plan.id, status: "pending_payment", requestedStart: input.startsOn ?? null, planSnapshot: snapshot, createdBy: input.actor.id })
     .returning();
   const number = await newInvoiceNumber(tx, input.club, input.rules, input.today);
   const [invoice] = await tx

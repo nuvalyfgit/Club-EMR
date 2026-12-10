@@ -8,6 +8,13 @@
       "when": 1796754848974,
       "tag": "0000_baseline",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796929320567,
+      "tag": "0001_package_start_date",
+      "breakpoints": true
     }
   ]
 }

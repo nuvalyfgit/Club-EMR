@@ -10,15 +10,16 @@ import type { RuleValues } from "@/lib/club-rules/registry";
 import { AppError } from "@/lib/errors";
 import { notifyLive } from "@/lib/live";
 import { addDaysToDateString, isValidTimeString, zonedTimeToUtc } from "@/lib/time";
-import { decideCheckIn, durationMinutes, pickSubscription } from "./visit-rules";
+import { decideCheckIn, durationMinutes, pickSubscription, visitsRemaining } from "./visit-rules";
+import { formatDate } from "@/lib/format";
 import { consumeVisit, lockSubscription, releaseVisit, reserveVisit, settleExpired } from "@/features/billing/subscriptions.service";
 
 export type Visit = typeof visitSessions.$inferSelect;
 export type Actor = { type: "staff" | "member" | "admin" | "system"; id: string | null };
 
 export class NoPackageError extends AppError {
-  constructor() {
-    super("No visits are available on this member's package. Please see reception for a renewal or a single visit.");
+  constructor(message = "No visits are available on this member's package. Please see reception for a renewal or a single visit.") {
+    super(message);
   }
 }
 
@@ -53,7 +54,14 @@ export async function checkIn(
   const decision = input.billingOverride
     ? ({ kind: "to_bill" } as const)
     : decideCheckIn({ usable, noPackageRule: input.rules["checkin.noPackage"], byReception: input.source === "reception" });
-  if (decision.kind === "refuse") throw new NoPackageError();
+  if (decision.kind === "refuse") {
+    // A package bought to start later: say when, rather than "renew".
+    const next = subs
+      .filter((s) => s.startsOn && s.startsOn > input.today && visitsRemaining(s) > 0)
+      .sort((a, b) => (a.startsOn ?? "").localeCompare(b.startsOn ?? ""))[0];
+    if (next?.startsOn) throw new NoPackageError(`This package starts on ${formatDate(next.startsOn, "UTC")}. Please see reception to visit before then.`);
+    throw new NoPackageError();
+  }
 
   const billingStatus = decision.kind === "covered" ? "covered" : input.billingOverride === "free_trial" ? "free_trial" : "to_bill";
   const [visit] = await tx

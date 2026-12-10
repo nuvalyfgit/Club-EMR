@@ -83,7 +83,7 @@ export default async function AdminMemberPage({ params }: { params: Promise<{ cl
           empty={<EmptyState icon={User} title="No packages" />}
           columns={[
             { key: "name", header: "Package", cell: (s) => String((s.planSnapshot as { name?: string }).name ?? "Package") },
-            { key: "dates", header: "Valid", cell: (s) => (s.startsOn ? `${formatDate(s.startsOn, tz)} – ${formatDate(s.endsOn, tz)}` : "Not started") },
+            { key: "dates", header: "Valid", cell: (s) => (s.startsOn ? `${formatDate(s.startsOn, tz)} – ${formatDate(s.endsOn, tz)}` : s.requestedStart && s.status === "pending_payment" ? `From ${formatDate(s.requestedStart, tz)}, once paid` : "Not started") },
             { key: "visits", header: "Used / total", align: "right", cell: (s) => `${s.visitsConsumed} / ${s.visitsAllocated}` },
             { key: "status", header: "Status", cell: (s) => <StatusBadge tone={s.status === "active" ? "success" : "neutral"}>{s.status}</StatusBadge> },
             { key: "adjust", header: "", align: "right", cell: (s) => (s.status === "active" || s.status === "pending" ? <AdjustVisitsDialog clubId={club.id} subscriptionId={s.id} /> : null) },

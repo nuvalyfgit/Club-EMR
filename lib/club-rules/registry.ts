@@ -59,7 +59,7 @@ export const RULES = {
   "registration.memberIdDigits": { section: "registration", type: "number", default: 5, min: 3, max: 8, label: "Member ID digits", help: "How many digits the number part has.", advanced: true },
 
   // Check-in
-  "checkin.requireCode": { section: "checkin", type: "boolean", default: true, label: "Reception code required", help: "Members enter the code shown at reception to check in or out, so it only works at the club." },
+  "checkin.requireCode": { section: "checkin", type: "boolean", default: false, label: "Reception code required", help: "Off: members check in and out with their mobile number alone. On: they also enter the code shown at reception, so it only works at the club." },
   "checkin.codeSeconds": { section: "checkin", type: "number", default: 60, min: 30, max: 600, step: 30, unit: "seconds", label: "Code changes every", help: "A code from a photo stops working after this time." },
   "checkin.rememberDays": { section: "checkin", type: "number", default: 90, min: 0, max: 365, unit: "days", label: "Remember a member's phone for", help: "A remembered phone opens the member's status straight away. 0 = never remember." },
   "checkin.firstVisit": {

@@ -34,7 +34,14 @@ export const sellPackageAction = clinicAction(
   {
     name: "billing.sell_package",
     permission: "billing:manage",
-    schema: z.object({ memberId: idField, planId: idField, discount: optionalMoney, discountReason: optionalText(200), ...paymentFields }),
+    schema: z.object({
+      memberId: idField,
+      planId: idField,
+      startsOn: z.union([z.literal(""), z.iso.date("Choose a valid date")]).optional().transform((v) => v || undefined),
+      discount: optionalMoney,
+      discountReason: optionalText(200),
+      ...paymentFields,
+    }),
   },
   async ({ session, db, audit }, input) =>
     db(async (tx) => {
@@ -43,6 +50,7 @@ export const sellPackageAction = clinicAction(
         club,
         memberId: input.memberId,
         planId: input.planId,
+        startsOn: input.startsOn,
         discount: input.discount ?? "0",
         discountReason: input.discountReason,
         payment: paymentFrom(input, rules),
@@ -56,7 +64,7 @@ export const sellPackageAction = clinicAction(
         targetType: "invoice",
         targetId: result.invoiceId,
         memberId: input.memberId,
-        details: { number: result.number, total: result.total, discount: input.discount ?? "0", status: result.activated ? "active" : "pending_payment" },
+        details: { number: result.number, total: result.total, discount: input.discount ?? "0", startsOn: input.startsOn ?? null, status: result.activated ? "active" : "pending_payment" },
       });
       return { invoiceId: result.invoiceId };
     }),

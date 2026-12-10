@@ -11,6 +11,7 @@ import { formatMobile } from "@/lib/phone";
 import { cn } from "@/lib/utils";
 import { listMembers } from "@/features/members/members.service";
 import { withClub } from "@/features/club/page-data";
+import { dayRange } from "@/features/club/day-range";
 import { AddMemberDialog } from "./MemberForms";
 
 export const metadata = { title: "Members" };
@@ -23,7 +24,11 @@ export default async function MembersPage({ searchParams }: { searchParams: Prom
   const q = params.q?.slice(0, 80) ?? "";
   const status = ["active", "inactive", "blocked"].includes(params.status ?? "") ? params.status : undefined;
   const page = Math.max(0, Number.parseInt(params.page ?? "0", 10) || 0);
-  const data = await withClub(ctx, async (tx, { club, rules }) => ({ club, rules, ...(await listMembers(tx, { q, status, limit: PAGE, offset: page * PAGE })) }));
+  const data = await withClub(ctx, async (tx, { club, rules, today }) => ({
+    club,
+    rules,
+    ...(await listMembers(tx, { q, status, limit: PAGE, offset: page * PAGE, today: dayRange(today, today, club.timezone) })),
+  }));
   const tz = data.club.timezone;
   const link = (p: number) => `/members?${new URLSearchParams({ ...(q ? { q } : {}), ...(status ? { status } : {}), page: String(p) })}`;
 
@@ -86,6 +91,18 @@ export default async function MembersPage({ searchParams }: { searchParams: Prom
                 ) : (
                   <span className="text-sm text-zinc-400">None</span>
                 ),
+            },
+            {
+              key: "visits",
+              header: "Visits",
+              align: "right",
+              hideOnMobile: true,
+              cell: (r) => (
+                <span className="text-sm tabular-nums">
+                  <span className={r.visitsTotal ? "font-semibold text-zinc-900 dark:text-zinc-100" : "text-zinc-400"}>{r.visitsTotal}</span>
+                  {r.visitsToday > 0 && <span className="block text-xs text-emerald-600 dark:text-emerald-400">{r.visitsToday} today</span>}
+                </span>
+              ),
             },
             { key: "last", header: "Last visit", hideOnMobile: true, cell: (r) => (r.lastVisitAt ? formatRelative(r.lastVisitAt) : <span className="text-zinc-400">Never</span>) },
             {

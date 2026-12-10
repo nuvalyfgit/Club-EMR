@@ -13,6 +13,7 @@ import { cn } from "@/lib/utils";
 import { listMembers } from "@/features/members/members.service";
 import { selectedClubs } from "@/features/admin/club-selection";
 import { forEachClub } from "@/features/admin/page-data";
+import { dayRange } from "@/features/club/day-range";
 
 export const metadata = { title: "Members" };
 
@@ -22,7 +23,9 @@ export default async function AdminMembersPage({ searchParams }: { searchParams:
   const sp = await searchParams;
   const q = sp.q?.trim().slice(0, 100) ?? "";
   const clubs = await selectedClubs(ctx, sp.clubs);
-  const pages = await forEachClub(ctx, clubs, (tx) => listMembers(tx, { q: q || undefined, limit: q ? 50 : 20 }));
+  const pages = await forEachClub(ctx, clubs, (tx, scope) =>
+    listMembers(tx, { q: q || undefined, limit: q ? 50 : 20, today: dayRange(scope.today, scope.today, scope.club.timezone) }),
+  );
   const rows = pages
     .flatMap((p) => p.data.rows.map((m) => ({ ...m, clubId: p.club.id, clubName: p.scope.club.displayName, tz: p.scope.club.timezone })))
     .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
@@ -76,6 +79,18 @@ export default async function AdminMembersPage({ searchParams }: { searchParams:
                 ) : (
                   <span className="text-zinc-400">None</span>
                 ),
+            },
+            {
+              key: "visits",
+              header: "Visits",
+              align: "right",
+              hideOnMobile: true,
+              cell: (m) => (
+                <span className="text-sm tabular-nums">
+                  <span className={m.visitsTotal ? "font-semibold text-zinc-900 dark:text-zinc-100" : "text-zinc-400"}>{m.visitsTotal}</span>
+                  {m.visitsToday > 0 && <span className="block text-xs text-emerald-600 dark:text-emerald-400">{m.visitsToday} today</span>}
+                </span>
+              ),
             },
             {
               key: "status",

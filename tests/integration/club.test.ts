@@ -9,8 +9,9 @@ import { members, subscriptions, clubRules, invoices } from "@/lib/db/schema";
 import { onboardOrganization } from "@/features/platform/onboarding.service";
 import { loadRules, clubToday, getClub } from "@/features/clubs/club.service";
 import { createMember, getMember } from "@/features/members/members.service";
-import { listPlans, sellPackage } from "@/features/billing/billing.service";
-import { checkIn, checkOut } from "@/features/attendance/attendance.service";
+import { listPlans, recordPayment, sellPackage } from "@/features/billing/billing.service";
+import { addDaysToDateString } from "@/lib/time";
+import { checkIn, checkOut, NoPackageError } from "@/features/attendance/attendance.service";
 import { activeRanges, recordAssessment } from "@/features/nutrition/nutrition.service";
 import { clubRoles, saveClubOverrides, clubRuleOverrides } from "@/features/admin/org-admin.service";
 import { ownerSql } from "./test-db";
@@ -108,6 +109,60 @@ describe("member journey", () => {
     expect(result.sub.visitsConsumed).toBe(1);
     expect(result.sub.visitsReserved).toBe(0);
     expect(result.invoice.amountPaid).toBe(result.invoice.total);
+  });
+
+  it("starts a package on the date chosen at sale", async () => {
+    const clubId = orgA.clubs[0].id;
+    const r = await inClub(clubId, async (tx) => {
+      const club = await getClub(tx, clubId);
+      const rules = await loadRules(tx, clubId);
+      const today = clubToday(club);
+      const plan = (await listPlans(tx)).find((p) => p.name === "6-day")!;
+      const actor = { type: "staff", id: STAFF } as const;
+      const sell = (memberId: string, startsOn: string | undefined, pay: boolean) =>
+        sellPackage(tx, { club, memberId, planId: plan.id, startsOn, discount: "0", payment: pay ? { amount: plan.price, method: "cash" } : undefined, actor, rules, today, canDiscountAbove: false });
+      const subsOf = (memberId: string) => tx.select().from(subscriptions).where(eq(subscriptions.memberId, memberId)).orderBy(subscriptions.createdAt);
+      const newMember = (name: string, mobile: string) => createMember(tx, club, { fullName: name, mobile, age: 30, weightKg: 70, sex: "male", source: "reception", createdBy: STAFF }, rules, today);
+
+      // A future start: active, but not usable before that day.
+      const future = await newMember("Future Start", "919845000101");
+      await sell(future.id, addDaysToDateString(today, 3), true);
+      const [futureSub] = await subsOf(future.id);
+      const earlyCheckIn = await checkIn(tx, { memberId: future.id, source: "member", actor: { type: "member", id: null }, today, rules }).then(() => "allowed", (e: unknown) => (e instanceof NoPackageError ? e.message : String(e)));
+
+      // A back-dated start (entered late).
+      const late = await newMember("Late Entry", "919845000102");
+      await sell(late.id, addDaysToDateString(today, -2), true);
+      const [lateSub] = await subsOf(late.id);
+
+      // A renewal starting inside the running package shortens it to the day before.
+      const renew = await newMember("Early Renewal", "919845000103");
+      await sell(renew.id, today, true);
+      await sell(renew.id, addDaysToDateString(today, 2), true);
+      const [first, second] = await subsOf(renew.id);
+
+      // Sold unpaid: the chosen date waits on the package and applies at payment.
+      const unpaid = await newMember("Pays Later", "919845000104");
+      const sale = await sell(unpaid.id, addDaysToDateString(today, 1), false);
+      const [pending] = await subsOf(unpaid.id);
+      await recordPayment(tx, { invoiceId: sale.invoiceId, payment: { amount: plan.price, method: "cash" }, actor, rules, today });
+      const [paid] = await subsOf(unpaid.id);
+
+      // Refused: a date at which the package would already have ended.
+      const tooEarly = await sell(unpaid.id, addDaysToDateString(today, -400), true).then(() => "allowed", (e: Error) => e.message);
+
+      return { today, plan, futureSub, earlyCheckIn, lateSub, first, second, pending, paid, tooEarly };
+    });
+    const ends = (start: string) => addDaysToDateString(start, r.plan.validityDays - 1);
+
+    expect(r.futureSub).toMatchObject({ status: "active", startsOn: addDaysToDateString(r.today, 3), endsOn: ends(addDaysToDateString(r.today, 3)), requestedStart: addDaysToDateString(r.today, 3) });
+    expect(r.earlyCheckIn).toMatch(/^This package starts on /);
+    expect(r.lateSub).toMatchObject({ status: "active", startsOn: addDaysToDateString(r.today, -2) });
+    expect(r.first).toMatchObject({ status: "active", startsOn: r.today, endsOn: addDaysToDateString(r.today, 1) });
+    expect(r.second).toMatchObject({ status: "active", startsOn: addDaysToDateString(r.today, 2) });
+    expect(r.pending).toMatchObject({ status: "pending_payment", startsOn: null, requestedStart: addDaysToDateString(r.today, 1) });
+    expect(r.paid).toMatchObject({ status: "active", startsOn: addDaysToDateString(r.today, 1) });
+    expect(r.tooEarly).toMatch(/would have ended/);
   });
 
   it("records an assessment with consent, freezing categories and using the package's assessment", async () => {

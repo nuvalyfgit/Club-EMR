@@ -1,0 +1,1 @@
+ALTER TABLE "app"."subscriptions" ADD COLUMN "requested_start" date;

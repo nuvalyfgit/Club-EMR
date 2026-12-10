@@ -2,7 +2,7 @@
 // registration, mobile numbers, the reception code and nutrition categories.
 import { describe, expect, it } from "vitest";
 import { checkRuleSet, checkRuleValue, cleanOverrides, formatRuleValue, resolveRules, RULE_DEFAULTS, RULE_KEYS, RULES, RULE_SECTIONS } from "@/lib/club-rules/registry";
-import { balanceDue, carryOverVisits, discountPercent, financialYear, formatInvoiceNumber, invoiceTotals, packageEndsOn, paymentStatus, renewalStart, shouldActivate } from "@/features/billing/billing-rules";
+import { balanceDue, carryOverVisits, discountPercent, financialYear, formatInvoiceNumber, invoiceTotals, packageEndsOn, paymentStatus, planPackageStart, renewalStart, shouldActivate } from "@/features/billing/billing-rules";
 import { decideCheckIn, formatDuration, isOverdue, memberAlerts, pickSubscription, visitsRemaining, daysBetween } from "@/features/attendance/visit-rules";
 import { ageToday, formatMemberCode, registrationProblems } from "@/features/members/member-rules";
 import { formatMobile, maskMobile, maskName, normalizeMobile, whatsappLink } from "@/lib/phone";
@@ -108,6 +108,45 @@ describe("billing", () => {
     expect(financialYear("2027-03-31")).toBe("2026-27");
     expect(formatInvoiceNumber("", "gl-indiranagar", "2026-27", 7)).toBe("GLI/2026-27/000007");
     expect(formatInvoiceNumber("NC", "x", "2026-27", 12)).toBe("NC/2026-27/000012");
+  });
+
+  it("plans a package's dates from the start date chosen at sale", () => {
+    const today = "2026-12-11";
+    const base = { today, validityDays: 30, rule: "after_current" };
+    const running = { id: "run", startsOn: "2026-12-01", endsOn: "2026-12-30" };
+    const ok = (r: ReturnType<typeof planPackageStart>) => {
+      if (!r.ok) throw new Error(`refused: ${r.refusal.reason}`);
+      return r.plan;
+    };
+
+    // No package yet: today, or any chosen date; validity counts from it.
+    expect(ok(planPackageStart({ ...base, active: [] }))).toEqual({ startsOn: today, endsOn: "2027-01-09", running: null });
+    expect(ok(planPackageStart({ ...base, requested: "2026-12-15", active: [] }))).toEqual({ startsOn: "2026-12-15", endsOn: "2027-01-13", running: null });
+    // Back-dated (a membership entered late) is fine while it is still valid today...
+    expect(ok(planPackageStart({ ...base, requested: "2026-12-01", active: [] })).endsOn).toBe("2026-12-30");
+    // ...but not once it would already have ended.
+    expect(planPackageStart({ ...base, requested: "2026-11-01", active: [] })).toEqual({ ok: false, refusal: { reason: "ended", endsOn: "2026-11-30" } });
+    expect(planPackageStart({ ...base, requested: "2028-01-01", active: [] })).toMatchObject({ ok: false, refusal: { reason: "too_far" } });
+
+    // Without a chosen date the renewal rule decides, as before.
+    expect(ok(planPackageStart({ ...base, active: [running] }))).toEqual({ startsOn: "2026-12-31", endsOn: "2027-01-29", running: null });
+    expect(ok(planPackageStart({ ...base, rule: "immediately", active: [running] })).running).toEqual({ id: "run", action: "replace_now" });
+
+    // With a running package: after it, nothing changes; today or earlier replaces it now;
+    // a later date inside it shortens it to the day before.
+    expect(ok(planPackageStart({ ...base, requested: "2026-12-31", active: [running] })).running).toBeNull();
+    expect(ok(planPackageStart({ ...base, requested: today, active: [running] })).running).toEqual({ id: "run", action: "replace_now" });
+    expect(ok(planPackageStart({ ...base, requested: "2026-12-05", active: [running] })).running).toEqual({ id: "run", action: "replace_now" });
+    expect(ok(planPackageStart({ ...base, requested: "2026-12-20", active: [running] })).running).toEqual({ id: "run", action: "shorten", endsOn: "2026-12-19" });
+
+    // A package that has not started yet may not be overlapped; ended ones are ignored.
+    const upcoming = { id: "next", startsOn: "2026-12-31", endsOn: "2027-01-29" };
+    expect(planPackageStart({ ...base, requested: "2027-01-10", active: [running, upcoming] })).toEqual({
+      ok: false,
+      refusal: { reason: "overlap", other: { startsOn: "2026-12-31", endsOn: "2027-01-29" } },
+    });
+    expect(ok(planPackageStart({ ...base, requested: "2027-01-30", active: [running, upcoming] })).running).toBeNull();
+    expect(ok(planPackageStart({ ...base, requested: today, active: [{ id: "old", startsOn: "2026-10-01", endsOn: "2026-10-30" }] })).running).toBeNull();
   });
 
   it("starts renewals and carries visits by the club's rules", () => {

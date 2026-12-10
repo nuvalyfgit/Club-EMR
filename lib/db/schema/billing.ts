@@ -52,6 +52,8 @@ export const subscriptions = appSchema.table(
     status: varchar("status", { length: 20 }).notNull().default("pending_payment"),
     startsOn: date("starts_on"),
     endsOn: date("ends_on"),
+    /** The start date chosen when it was sold; used when it activates (payment may come later). Null: the club's renewal rule decides. */
+    requestedStart: date("requested_start"),
     visitsAllocated: integer("visits_allocated").notNull().default(0),
     visitsConsumed: integer("visits_consumed").notNull().default(0),
     visitsReserved: integer("visits_reserved").notNull().default(0),

@@ -12,7 +12,7 @@ import { subscriptions, visitCredits } from "@/lib/db/schema";
 import type { RuleValues } from "@/lib/club-rules/registry";
 import { AppError } from "@/lib/errors";
 import { addDaysToDateString } from "@/lib/time";
-import { carryOverVisits, packageEndsOn, renewalStart } from "./billing-rules";
+import { carryOverVisits, planPackageStart } from "./billing-rules";
 import { visitsRemaining } from "@/features/attendance/visit-rules";
 
 export type Subscription = typeof subscriptions.$inferSelect;
@@ -122,9 +122,9 @@ export async function settleExpired(tx: Tx, memberId: string, today: string, rul
 }
 
 /**
- * Activates a paid package: sets its validity by the renewal rule, allocates
- * its visits and, for an immediate renewal, carries visits over from the
- * running package.
+ * Activates a paid package: sets its validity (from the start date chosen when
+ * it was sold, else by the renewal rule), allocates its visits and settles the
+ * package running today (see planPackageStart).
  */
 export async function activateSubscription(tx: Tx, subscriptionId: string, rules: RuleValues, today: string, actor: string | null): Promise<Subscription> {
   const sub = await lockSubscription(tx, subscriptionId);
@@ -138,23 +138,34 @@ export async function activateSubscription(tx: Tx, subscriptionId: string, rules
     .where(and(eq(subscriptions.memberId, sub.memberId), eq(subscriptions.status, "active")))
     .orderBy(desc(subscriptions.endsOn))
     .for("update");
-  const current = others.find((o) => !o.endsOn || o.endsOn >= today) ?? null;
 
-  const startsOn = renewalStart({ today, currentEndsOn: current?.endsOn ?? null, rule: rules["packages.renewalStarts"] });
-  const endsOn = packageEndsOn(startsOn, snapshot.validityDays);
+  const base = { today, validityDays: snapshot.validityDays, rule: rules["packages.renewalStarts"], active: others };
+  // The chosen date was checked when the package was sold. If it no longer
+  // fits (the payment came after the package would have ended, or another
+  // package was activated meanwhile), the renewal rule decides instead, so
+  // taking the payment never fails.
+  const chosen = sub.requestedStart ? planPackageStart({ ...base, requested: sub.requestedStart }) : null;
+  const decided = chosen?.ok ? chosen : planPackageStart(base);
+  if (!decided.ok) throw new AppError("Could not work out the package dates.");
+  const { startsOn, endsOn, running } = decided.plan;
   const visits = snapshot.paidVisits + snapshot.freeVisits;
 
   let carried = 0;
-  if (current && startsOn === today) {
+  const current = running ? others.find((o) => o.id === running.id) ?? null : null;
+  if (current && running?.action === "replace_now") {
     const remaining = visitsRemaining(current);
     carried = carryOverVisits({ remaining, expired: false, rule: rules["packages.carryOver"], max: rules["packages.carryOverMax"] });
     const lost = remaining - carried;
     await tx
       .update(subscriptions)
-      .set({ status: "expired", endsOn: today < (current.endsOn ?? today) ? today : current.endsOn, visitsAllocated: current.visitsAllocated - remaining, updatedAt: new Date() })
+      .set({ status: "expired", endsOn: current.endsOn && today < current.endsOn ? today : current.endsOn, visitsAllocated: current.visitsAllocated - remaining, updatedAt: new Date() })
       .where(eq(subscriptions.id, current.id));
     if (carried > 0) await ledger(tx, { clinicId: sub.clinicId, subscriptionId: current.id, memberId: sub.memberId, kind: "carry_over", visits: -carried, reason: "Moved to the renewal", recordedBy: actor });
     if (lost > 0) await ledger(tx, { clinicId: sub.clinicId, subscriptionId: current.id, memberId: sub.memberId, kind: "expire", visits: -lost, reason: "Replaced by an immediate renewal", recordedBy: actor });
+  } else if (current && running?.action === "shorten") {
+    // Stays in use until the day before; settleExpired then hands its unused
+    // visits to this package, which starts the next day.
+    await tx.update(subscriptions).set({ endsOn: running.endsOn, updatedAt: new Date() }).where(eq(subscriptions.id, current.id));
   }
 
   const [updated] = await tx

@@ -130,9 +130,17 @@ export type MemberListRow = {
   remaining: number | null;
   inside: boolean;
   lastVisitAt: Date | null;
+  /** Visits ever (cancelled check-ins not counted). */
+  visitsTotal: number;
+  /** Visits today, when `today` was given. */
+  visitsToday: number;
 };
 
-export async function listMembers(tx: Tx, input: { q?: string; status?: string; limit?: number; offset?: number }): Promise<{ rows: MemberListRow[]; total: number }> {
+export async function listMembers(
+  tx: Tx,
+  input: { q?: string; status?: string; limit?: number; offset?: number; /** The club's today as instants, to count today's visits. */ today?: { from: Date; to: Date } },
+): Promise<{ rows: MemberListRow[]; total: number }> {
+  const today = input.today ?? { from: new Date(0), to: new Date(0) };
   const q = input.q?.trim();
   const digits = q?.replace(/\D/g, "") ?? "";
   const where = and(
@@ -156,6 +164,8 @@ export async function listMembers(tx: Tx, input: { q?: string; status?: string; 
       createdAt: members.createdAt,
       inside: sql<boolean>`exists(select 1 from ${visitSessions} v where v.member_id = ${members.id} and v.status = 'open')`,
       lastVisitAt: sql<Date | null>`(select max(v.check_in_at) from ${visitSessions} v where v.member_id = ${members.id})`,
+      visitsTotal: sql<number>`(select count(*)::int from ${visitSessions} v where v.member_id = ${members.id} and coalesce(v.closed_reason, '') <> 'cancelled')`,
+      visitsToday: sql<number>`(select count(*)::int from ${visitSessions} v where v.member_id = ${members.id} and coalesce(v.closed_reason, '') <> 'cancelled' and v.check_in_at >= ${today.from.toISOString()}::timestamptz and v.check_in_at < ${today.to.toISOString()}::timestamptz)`,
     })
     .from(members)
     .where(where)
@@ -176,6 +186,8 @@ export async function listMembers(tx: Tx, input: { q?: string; status?: string; 
       return {
         ...r,
         lastVisitAt: r.lastVisitAt ? new Date(r.lastVisitAt) : null,
+        visitsTotal: Number(r.visitsTotal),
+        visitsToday: Number(r.visitsToday),
         packageName: sub ? String((sub.planSnapshot as { name?: string }).name ?? "Package") : null,
         endsOn: sub?.endsOn ?? null,
         remaining: sub ? remaining : null,

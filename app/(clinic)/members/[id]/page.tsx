@@ -18,7 +18,7 @@ import { formatMobile, whatsappLink } from "@/lib/phone";
 import { getRequestMeta } from "@/lib/request";
 import { daysBetween, formatDuration, memberAlerts, visitsRemaining } from "@/features/attendance/visit-rules";
 import { listPlans } from "@/features/billing/billing.service";
-import { balanceDue, paymentStatus, PAYMENT_STATUS_LABELS } from "@/features/billing/billing-rules";
+import { balanceDue, paymentStatus, planPackageStart, PAYMENT_STATUS_LABELS } from "@/features/billing/billing-rules";
 import { ageToday } from "@/features/members/member-rules";
 import { memberProfile } from "@/features/members/members.service";
 import { withClub } from "@/features/club/page-data";
@@ -55,7 +55,11 @@ export default async function MemberPage({ params }: { params: Promise<{ id: str
   const canAttend = can(ctx, "attendance:manage") && member.status === "active";
   const showNutrition = ctx.modules.has("nutrition") && can(ctx, "nutrition:read");
   const money = (v: string) => formatMoney(v, club.currency);
-  const hasPackage = current && current.status === "active" && (!current.endsOn || current.endsOn >= today);
+  const hasPackage = current && current.status === "active" && (!current.startsOn || current.startsOn <= today) && (!current.endsOn || current.endsOn >= today);
+  // The sell dialog's default start: today, or after the running package by the club's renewal rule.
+  const activeSubs = profile.subscriptions.filter((s) => s.status === "active");
+  const startDefault = planPackageStart({ today, validityDays: 1, rule: rules["packages.renewalStarts"], active: activeSubs });
+  const runningSub = activeSubs.find((s) => (!s.startsOn || s.startsOn <= today) && (!s.endsOn || s.endsOn >= today));
 
   return (
     <PageShell width="default">
@@ -102,6 +106,9 @@ export default async function MemberPage({ params }: { params: Promise<{ id: str
                 referenceRequired={rules["billing.referenceRequired"]}
                 currencySymbol={currencySymbol(club.currency)}
                 discountNote={`Up to ${can(ctx, "billing:discount") ? rules["billing.discountManager"] : rules["billing.discountReception"]}% with a reason.`}
+                today={today}
+                defaultStart={startDefault.ok ? startDefault.plan.startsOn : today}
+                runningEndsOn={runningSub?.endsOn ?? null}
                 label={hasPackage ? "Renew" : "Sell package"}
               />
             )}
@@ -117,11 +124,15 @@ export default async function MemberPage({ params }: { params: Promise<{ id: str
                 <div>
                   <p className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">{(current.planSnapshot as { name?: string }).name ?? "Package"}</p>
                   <p className="text-sm text-zinc-500">
-                    {current.startsOn ? `${formatDate(current.startsOn, tz)} to ${formatDate(current.endsOn, tz)}` : "Starts once paid"}
+                    {current.startsOn ? `${formatDate(current.startsOn, tz)} to ${formatDate(current.endsOn, tz)}` : current.requestedStart ? `From ${formatDate(current.requestedStart, tz)}, once paid` : "Starts once paid"}
                   </p>
                 </div>
-                <StatusBadge tone={current.endsOn && current.endsOn < today ? "neutral" : SUB_TONE[current.status]}>
-                  {current.status === "active" && current.endsOn && current.endsOn < today ? "Ended" : SUB_LABEL[current.status]}
+                <StatusBadge tone={current.endsOn && current.endsOn < today ? "neutral" : current.status === "active" && current.startsOn && current.startsOn > today ? "warning" : SUB_TONE[current.status]}>
+                  {current.status === "active" && current.endsOn && current.endsOn < today
+                    ? "Ended"
+                    : current.status === "active" && current.startsOn && current.startsOn > today
+                      ? "Not started yet"
+                      : SUB_LABEL[current.status]}
                 </StatusBadge>
               </div>
               <div className="grid grid-cols-3 gap-3 text-center">
@@ -254,7 +265,7 @@ export default async function MemberPage({ params }: { params: Promise<{ id: str
             rowKey={(s) => s.id}
             columns={[
               { key: "name", header: "Package", cell: (s) => (s.planSnapshot as { name?: string }).name ?? "Package" },
-              { key: "dates", header: "Dates", hideOnMobile: true, cell: (s) => (s.startsOn ? `${formatDate(s.startsOn, tz)} – ${formatDate(s.endsOn, tz)}` : "Not started") },
+              { key: "dates", header: "Dates", hideOnMobile: true, cell: (s) => (s.startsOn ? `${formatDate(s.startsOn, tz)} – ${formatDate(s.endsOn, tz)}` : s.requestedStart && s.status === "pending_payment" ? `From ${formatDate(s.requestedStart, tz)}, once paid` : "Not started") },
               { key: "visits", header: "Visits", cell: (s) => `${s.visitsConsumed} / ${s.visitsAllocated}` },
               { key: "status", header: "", align: "right", cell: (s) => <StatusBadge tone={SUB_TONE[s.status]}>{SUB_LABEL[s.status] ?? s.status}</StatusBadge> },
             ]}

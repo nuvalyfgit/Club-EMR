@@ -71,6 +71,7 @@ export default async function MemberPage({ params }: { params: Promise<{ token: 
         packageName: running ? ((current.planSnapshot as { name?: string }).name ?? "Package") : null,
         visitsLeft: running ? visitSummary(subs, today).remaining : null,
         validUntil: running && current.endsOn ? formatDate(current.endsOn, info.timezone) : null,
+        startsOn: running && current.startsOn && current.startsOn > today ? formatDate(current.startsOn, info.timezone) : null,
         alerts: memberAlerts({ sub: running ? current : null, today, expiryDays: rules["alerts.expiryDays"], lowVisits: rules["alerts.lowVisits"], daysUntil: (d) => daysBetween(today, d) })
           .filter((a) => a.kind !== "no_package")
           .map((a) => a.text),

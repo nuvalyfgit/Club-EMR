@@ -12,19 +12,20 @@ import { addDaysToDateString } from "@/lib/time";
 
 export type Range = { from: Date; to: Date };
 
-/** Visits and distinct members per club-local day. */
+/** Visits, distinct members and average minutes inside per club-local day (days without visits are left out). */
 export async function visitsByDay(tx: Tx, range: Range, timeZone: string) {
   const rows = await tx
     .select({
       day: sql<string>`to_char(${visitSessions.checkInAt} at time zone ${timeZone}, 'YYYY-MM-DD')`,
       visits: sql<number>`count(*)::int`,
       members: sql<number>`count(distinct ${visitSessions.memberId})::int`,
+      avgMinutes: sql<number | null>`round(avg(${visitSessions.durationMinutes}) filter (where ${visitSessions.status} = 'closed'))::int`,
     })
     .from(visitSessions)
     .where(and(gte(visitSessions.checkInAt, range.from), lt(visitSessions.checkInAt, range.to), sql`coalesce(${visitSessions.closedReason}, '') <> 'cancelled'`))
     .groupBy(sql`1`)
     .orderBy(sql`1`);
-  return rows.map((r) => ({ day: r.day, visits: Number(r.visits), members: Number(r.members) }));
+  return rows.map((r) => ({ day: r.day, visits: Number(r.visits), members: Number(r.members), avgMinutes: r.avgMinutes === null ? null : Number(r.avgMinutes) }));
 }
 
 /** Money in (payments minus refunds) per club-local day. */
