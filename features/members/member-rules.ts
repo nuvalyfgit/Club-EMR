@@ -50,6 +50,18 @@ export function registrationProblems(input: RegistrationFields, rules: RuleValue
   return problems;
 }
 
+/** Age below which a parent or guardian's details and consent are required (DPDP Act: under 18). */
+export const ADULT_AGE = 18;
+
+/** A minor needs a parent or guardian's name and mobile (their consent is the one recorded). */
+export function guardianProblems(input: { age: number | null; guardianName?: string | null; guardianMobile?: string | null }): Record<string, string> {
+  if (input.age === null || input.age >= ADULT_AGE) return {};
+  const problems: Record<string, string> = {};
+  if (!input.guardianName?.trim()) problems.guardianName = "Under 18: enter a parent or guardian's name.";
+  if (!input.guardianMobile?.trim()) problems.guardianMobile = "Under 18: enter a parent or guardian's mobile.";
+  return problems;
+}
+
 export const REQUEST_STATUS_LABELS: Record<string, string> = {
   pending: "Waiting for reception",
   correction_requested: "Needs a correction",

@@ -211,3 +211,19 @@
     var(--color-zinc-950)
   );
 }
+
+/* Text in form fields: 16 px on phones, so iOS Safari does not zoom the page
+   when a field is tapped; 14 px from the sm breakpoint. In the components
+   layer, so a size utility a caller adds (text-lg, text-3xl) still wins. */
+@layer components {
+  .field-text {
+    font-size: 1rem;
+    line-height: 1.5rem;
+  }
+  @media (min-width: 40rem) {
+    .field-text {
+      font-size: 0.875rem;
+      line-height: 1.25rem;
+    }
+  }
+}

@@ -1,8 +1,19 @@
 import { sql } from "drizzle-orm";
 import { boolean, check, date, foreignKey, index, integer, jsonb, numeric, text, timestamp, unique, uniqueIndex, uuid, varchar } from "drizzle-orm/pg-core";
 import { appSchema, clinicId, createdAt, id, updatedAt } from "./_shared";
-import { encryptedText } from "./_encrypted";
+import { encryptedJson, encryptedText } from "./_encrypted";
 import { clinics } from "./platform";
+
+/** Personal details kept encrypted on the member (and on a registration request's `extra`). */
+export type MemberDetails = {
+  emergencyName?: string;
+  emergencyMobile?: string;
+  guardianName?: string;
+  guardianMobile?: string;
+  /** Health declaration: keys from HEALTH_FLAGS (features/member/health-flags.ts). */
+  health?: string[];
+  healthNote?: string;
+};
 
 /**
  * A club member. Created when reception approves a registration request
@@ -27,6 +38,16 @@ export const members = appSchema.table(
     weightKg: numeric("weight_kg", { precision: 5, scale: 1 }),
     heightCm: numeric("height_cm", { precision: 5, scale: 1 }),
     notes: encryptedText("members", "notes"),
+    /** Who invited them ("Invited by" at registration). */
+    referredBy: varchar("referred_by", { length: 200 }),
+    /** The coach looking after them (a club user). */
+    coachId: uuid("coach_id"),
+    /** Emergency contact, guardian (under 18) and health declaration. Encrypted. */
+    details: encryptedJson<MemberDetails>("members", "details"),
+    /** Language for the member's own pages: en, hi. */
+    language: varchar("language", { length: 5 }),
+    /** Set when the member's personal data was erased on request; invoices and visits stay for the records. */
+    anonymizedAt: timestamp("anonymized_at", { withTimezone: true }),
     status: varchar("status", { length: 20 }).notNull().default("active"),
     /** Bumped to sign out every phone that remembers this member. */
     deviceVersion: integer("device_version").notNull().default(1),
@@ -84,6 +105,9 @@ export const registrationRequests = appSchema.table(
     weightKg: numeric("weight_kg", { precision: 5, scale: 1 }),
     heightCm: numeric("height_cm", { precision: 5, scale: 1 }),
     extra: jsonb("extra").$type<Record<string, string>>(),
+    referredBy: varchar("referred_by", { length: 200 }),
+    /** Emergency contact, guardian and health declaration from the form. Encrypted. */
+    details: encryptedJson<MemberDetails>("registration_requests", "details"),
     consentGiven: boolean("consent_given").notNull(),
     noticeVersion: integer("notice_version").notNull(),
     correctionNote: varchar("correction_note", { length: 500 }),
@@ -128,5 +152,34 @@ export const memberConsents = appSchema.table(
     check("member_consents_purpose_check", sql`${t.purpose} IN ('data_collection', 'assessment', 'sharing')`),
     check("member_consents_source_check", sql`${t.source} IN ('member', 'reception')`),
     check("member_consents_subject_check", sql`${t.memberId} IS NOT NULL OR ${t.requestId} IS NOT NULL`),
+  ],
+);
+
+/**
+ * Reception's follow-up log: a renewal call, a dues reminder, a "missed you"
+ * message. Lists show when each member was last contacted and the next step.
+ */
+export const memberFollowups = appSchema.table(
+  "member_followups",
+  {
+    id: id(),
+    clinicId: clinicId().references(() => clinics.id, { onDelete: "restrict" }),
+    memberId: uuid("member_id").notNull(),
+    /** renewal · dues · no_show · assessment · general */
+    topic: varchar("topic", { length: 20 }).notNull(),
+    /** whatsapp · call · in_person · email · sms */
+    channel: varchar("channel", { length: 20 }).notNull(),
+    note: varchar("note", { length: 500 }),
+    /** When to try again, if a next step was agreed. */
+    nextOn: date("next_on"),
+    recordedBy: uuid("recorded_by"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("member_followups_member_idx").on(t.clinicId, t.memberId, t.createdAt),
+    index("member_followups_next_idx").on(t.clinicId, t.nextOn),
+    foreignKey({ columns: [t.clinicId, t.memberId], foreignColumns: [members.clinicId, members.id], name: "member_followups_member_fk" }),
+    check("member_followups_topic_check", sql`${t.topic} IN ('renewal', 'dues', 'no_show', 'assessment', 'general')`),
+    check("member_followups_channel_check", sql`${t.channel} IN ('whatsapp', 'call', 'in_person', 'email', 'sms')`),
   ],
 );

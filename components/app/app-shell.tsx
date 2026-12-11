@@ -21,6 +21,8 @@ export type NavItem = {
   section?: string;
   /** Match only the exact path (for section home links). */
   exact?: boolean;
+  /** Something waiting there (e.g. registration requests); shown as a badge. */
+  count?: number;
 };
 
 type Props = {
@@ -81,7 +83,7 @@ function NavLinks({
                 key={item.href}
                 href={item.href}
                 onClick={onNavigate}
-                title={collapsed ? item.label : undefined}
+                title={collapsed ? (item.count ? `${item.label} (${item.count})` : item.label) : undefined}
                 aria-current={active ? "page" : undefined}
                 className={cn(
                   "group flex items-center gap-3 rounded-xl px-4 py-2.5 text-sm font-medium transition-colors",
@@ -91,8 +93,17 @@ function NavLinks({
                     : "text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-900 dark:hover:text-white",
                 )}
               >
-                <Icon className="h-[18px] w-[18px] flex-shrink-0" aria-hidden />
+                <span className="relative flex-shrink-0">
+                  <Icon className="h-[18px] w-[18px]" aria-hidden />
+                  {collapsed && item.count ? <span className="absolute -right-1.5 -top-1.5 h-2.5 w-2.5 rounded-full bg-(--accent-solid) ring-2 ring-white dark:ring-zinc-950" aria-hidden /> : null}
+                </span>
                 {!collapsed && <span className="truncate">{item.label}</span>}
+                {!collapsed && item.count ? (
+                  <span className="ml-auto rounded-full bg-(--accent-solid) px-2 py-0.5 text-[11px] font-semibold text-white tabular-nums">
+                    {item.count > 99 ? "99+" : item.count}
+                    <span className="sr-only"> waiting</span>
+                  </span>
+                ) : null}
               </Link>
             );
           })}

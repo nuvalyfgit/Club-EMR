@@ -1,5 +1,7 @@
 import { AppShell } from "@/components/app/app-shell";
+import { OrgNoticeBanner } from "@/components/app/org-notice-banner";
 import { ClubPicker } from "@/components/admin/club-picker";
+import { IdleSignOut } from "@/components/admin/idle-sign-out";
 import { requireAdmin } from "@/lib/auth/admin-session";
 import { adminNav } from "@/lib/navigation";
 import { adminSignOutAction } from "@/features/admin/admin.actions";
@@ -18,7 +20,9 @@ export default async function AdminLayout({ children }: { children: React.ReactN
       signOut={adminSignOutAction}
       headerSlot={ctx.mustChangePassword ? undefined : <ClubPicker clubs={ctx.clubs} selected={selected.map((c) => c.id)} />}
     >
+      <OrgNoticeBanner organizationId={ctx.organizationId} audience="admin" />
       {children}
+      <IdleSignOut signOut={adminSignOutAction} />
     </AppShell>
   );
 }

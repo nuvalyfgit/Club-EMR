@@ -1,12 +1,13 @@
 "use client";
 
 // Big rotating code for the reception screen. Fetches the next code when the
-// current one runs out; shows a countdown ring.
+// current one runs out; shows a countdown ring. Also used by the public
+// reception display link (/display/...), which passes its own endpoint.
 import { useEffect, useRef, useState } from "react";
 
 type CodeState = { code: string; secondsLeft: number; window: number; required: boolean };
 
-export function CodeDisplay({ initial }: { initial: CodeState }) {
+export function CodeDisplay({ initial, endpoint = "/api/club/checkin-code", staffNote = true }: { initial: CodeState; endpoint?: string; staffNote?: boolean }) {
   const [state, setState] = useState<CodeState>(initial);
   const [left, setLeft] = useState(initial.secondsLeft);
   const [offline, setOffline] = useState(false);
@@ -20,7 +21,7 @@ export function CodeDisplay({ initial }: { initial: CodeState }) {
   useEffect(() => {
     if (left > 0 || fetching.current) return;
     fetching.current = true;
-    fetch("/api/club/checkin-code", { cache: "no-store" })
+    fetch(endpoint, { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
       .then((next: CodeState) => {
         setState(next);
@@ -34,7 +35,7 @@ export function CodeDisplay({ initial }: { initial: CodeState }) {
       .finally(() => {
         fetching.current = false;
       });
-  }, [left]);
+  }, [left, endpoint]);
 
   const pct = Math.max(0, Math.min(1, left / state.window));
   return (
@@ -49,7 +50,7 @@ export function CodeDisplay({ initial }: { initial: CodeState }) {
         </span>
       </div>
       <p className="text-sm text-zinc-500">{offline ? "Reconnecting…" : `New code in ${Math.max(0, left)}s`}</p>
-      {!state.required && <p className="max-w-sm text-center text-xs text-amber-600">This club does not require the code at check-in, so members can check in without it.</p>}
+      {staffNote && !state.required && <p className="max-w-sm text-center text-xs text-amber-600">This club does not require the code at check-in, so members can check in without it.</p>}
     </div>
   );
 }

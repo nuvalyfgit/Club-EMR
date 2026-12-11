@@ -7,11 +7,15 @@ import { PageHeader, PageShell, Panel } from "@/components/app/page";
 import { requireAdmin } from "@/lib/auth/admin-session";
 import { appUrl } from "@/lib/app-url";
 import { qrDataUrl } from "@/lib/qr";
-import { clinics } from "@/lib/db/schema";
+import { clinicSettings, clinics } from "@/lib/db/schema";
 import { eq } from "drizzle-orm";
 import { inClub } from "@/features/admin/page-data";
 import { regenerateQrAction } from "@/features/admin/org-admin.actions";
 import { ClubDetailsForm, CopyField } from "../ClubForms";
+import { ClubStatusControls } from "./ClubStatusControls";
+import { LogoUpload } from "@/components/admin/logo-upload";
+import { hasAdminPermission } from "@/lib/access/admin-permissions";
+import { supportSentence } from "@/features/platform/support-contact";
 
 export const metadata = { title: "Club" };
 
@@ -28,12 +32,16 @@ export default async function AdminClubPage({ params }: { params: Promise<{ id: 
       .from(clinics)
       .where(eq(clinics.id, club.id))
       .limit(1);
-    return { info: scope.club, contact };
+    const [settings] = await tx.select({ logo: clinicSettings.logoDataUrl }).from(clinicSettings).where(eq(clinicSettings.clinicId, club.id)).limit(1);
+    return { info: scope.club, contact, logo: settings?.logo ?? null };
   });
   const memberUrl = await appUrl(`/m/${data.info.qrToken}`);
   const loginUrl = await appUrl(`/login?club=${encodeURIComponent(club.code)}`);
   const qr = await qrDataUrl(memberUrl, 1024);
   const scopedLink = (path: string) => `${path}?clubs=${club.id}`;
+  const suspended = club.status !== "active";
+  const byOwner = suspended && club.suspendedBy === "organization";
+  const canEdit = hasAdminPermission(ctx, "settings") && !suspended;
 
   return (
     <PageShell>
@@ -46,17 +54,29 @@ export default async function AdminClubPage({ params }: { params: Promise<{ id: 
           <div className="flex flex-wrap gap-2">
             <ButtonLink href={scopedLink("/admin/staff")} variant="secondary"><UserCog className="h-4 w-4" /> Staff</ButtonLink>
             <ButtonLink href={scopedLink("/admin/settings")} variant="secondary"><SlidersHorizontal className="h-4 w-4" /> Settings</ButtonLink>
-            <ButtonLink href="/admin/packages" variant="secondary"><Ticket className="h-4 w-4" /> Packages</ButtonLink>
+            <ButtonLink href={scopedLink("/admin/packages")} variant="secondary"><Ticket className="h-4 w-4" /> Packages</ButtonLink>
           </div>
         }
       />
 
+      {suspended && (
+        <div role="status" className="rounded-2xl border border-red-200 bg-red-50 px-5 py-4 text-sm text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
+          <p className="font-semibold">{byOwner ? "This club is suspended." : "This club is suspended by NuvaLyf."}</p>
+          <p className="mt-1">
+            Its staff can&apos;t sign in and nothing here can be changed until it is active again. {byOwner ? "Restore it under Club status below." : supportSentence()}
+          </p>
+        </div>
+      )}
       <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
         <Panel title="Details">
-          <ClubDetailsForm club={{ ...data.info, id: club.id, name: club.name, contactName: data.contact?.contactName ?? null, contactEmail: data.contact?.contactEmail ?? null, contactPhone: data.contact?.contactPhone ?? null }} />
+          {!canEdit && !suspended && <p className="mb-4 text-sm text-zinc-500">You can see the details but not change them. Ask your organisation&apos;s owner for the Club settings permission.</p>}
+          <ClubDetailsForm club={{ ...data.info, id: club.id, name: club.name, contactName: data.contact?.contactName ?? null, contactEmail: data.contact?.contactEmail ?? null, contactPhone: data.contact?.contactPhone ?? null }} readOnly={!canEdit} />
         </Panel>
 
         <div className="space-y-6">
+          <Panel title="Logo">
+            <LogoUpload clubId={club.id} current={data.logo} canEdit={canEdit} />
+          </Panel>
           <Panel title="Member QR code" description="Print it at reception. Members scan it to register, check in and check out.">
             <div className="space-y-4">
               {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -65,7 +85,7 @@ export default async function AdminClubPage({ params }: { params: Promise<{ id: 
                 <Download className="h-4 w-4" /> Download QR (PNG)
               </a>
               <CopyField label="Member page" value={memberUrl} />
-              <ConfirmAction
+              {canEdit && <ConfirmAction
                 action={regenerateQrAction}
                 input={{ clubId: club.id }}
                 trigger={<><RefreshCw className="h-4 w-4" /> New QR code</>}
@@ -74,13 +94,18 @@ export default async function AdminClubPage({ params }: { params: Promise<{ id: 
                 confirmLabel="Replace QR code"
                 successMessage="New QR code ready"
                 destructive
-              />
+              />}
             </div>
           </Panel>
           <Panel title="Staff login">
             <CopyField label="Login link for this club" value={loginUrl} />
             <p className="mt-3 text-xs text-zinc-500">Staff sign in here with their own email and password. Each club has its own staff accounts.</p>
           </Panel>
+          {ctx.isOwner && (
+            <Panel title="Club status">
+              <ClubStatusControls clubId={club.id} name={data.info.displayName} code={club.code} status={club.status} suspendedBy={club.suspendedBy} />
+            </Panel>
+          )}
         </div>
       </div>
     </PageShell>

@@ -41,6 +41,36 @@ export function decodeRemembered(token: string | undefined | null, now = Date.no
   }
 }
 
+/** Most members one phone remembers at one club (a family sharing a phone). */
+export const MAX_REMEMBERED = 4;
+
+/** The remember cookie holds one signed entry per member, joined by "~" (never in base64url or the signature). */
+export function encodeRememberedList(values: RememberedMember[]): string {
+  return values.slice(0, MAX_REMEMBERED).map(encodeRemembered).join("~");
+}
+
+/** Every valid, unexpired entry in the cookie (a tampered or expired entry is dropped, the rest kept). */
+export function decodeRememberedList(cookie: string | undefined | null, now = Date.now()): RememberedMember[] {
+  if (!cookie) return [];
+  const out: RememberedMember[] = [];
+  for (const part of cookie.split("~").slice(0, MAX_REMEMBERED)) {
+    const value = decodeRemembered(part, now);
+    if (value && !out.some((v) => v.memberId === value.memberId)) out.push(value);
+  }
+  return out;
+}
+
+/** Adds (or refreshes) one member at the front of the list, keeping at most MAX_REMEMBERED. */
+export function withRemembered(list: RememberedMember[], value: RememberedMember): RememberedMember[] {
+  return [value, ...list.filter((v) => v.memberId !== value.memberId)].slice(0, MAX_REMEMBERED);
+}
+
+/** Which of the remembered members is using the phone now (session cookie, signed). */
+export function currentMemberCookieName(clinicId: string): string {
+  const secure = (process.env.AUTH_URL ?? "").startsWith("https://");
+  return `${secure ? "__Secure-" : ""}nuvaclub.mc.${clinicId.slice(0, 8)}`;
+}
+
 /** Cookie name per club, so one phone can be remembered at two clubs. */
 export function rememberCookieName(clinicId: string): string {
   const secure = (process.env.AUTH_URL ?? "").startsWith("https://");

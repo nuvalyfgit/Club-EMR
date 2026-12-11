@@ -87,15 +87,22 @@ describe("billing", () => {
     expect(invoiceTotals({ price: "250", discount: "999", taxEnabled: false, taxRate: 18, taxInclusive: false })).toMatchObject({ discount: "250.00", total: "0.00", taxRate: "0.00" });
   });
 
-  it("knows paid, partial, pending and void", () => {
-    expect(paymentStatus({ status: "issued", total: "100", amountPaid: "100" })).toBe("paid");
-    expect(paymentStatus({ status: "issued", total: "100", amountPaid: "40" })).toBe("partial");
-    expect(paymentStatus({ status: "issued", total: "100", amountPaid: "0" })).toBe("pending");
-    expect(paymentStatus({ status: "void", total: "100", amountPaid: "0" })).toBe("void");
-    expect(balanceDue({ total: "100", amountPaid: "40.50" })).toBe("59.50");
+  it("knows paid, partial, pending, closed and void", () => {
+    expect(paymentStatus({ status: "issued", total: "100", amountPaid: "100", writtenOff: "0" })).toBe("paid");
+    expect(paymentStatus({ status: "issued", total: "100", amountPaid: "40", writtenOff: "0" })).toBe("partial");
+    expect(paymentStatus({ status: "issued", total: "100", amountPaid: "0", writtenOff: "0" })).toBe("pending");
+    expect(paymentStatus({ status: "void", total: "100", amountPaid: "0", writtenOff: "0" })).toBe("void");
+    // A refund that is not owed again, or a cancelled package's balance: closed, nothing due.
+    expect(paymentStatus({ status: "issued", total: "100", amountPaid: "40", writtenOff: "60" })).toBe("closed");
+    expect(paymentStatus({ status: "issued", total: "100", amountPaid: "40", writtenOff: "20" })).toBe("partial");
+    expect(balanceDue({ total: "100", amountPaid: "40.50", writtenOff: "0" })).toBe("59.50");
+    expect(balanceDue({ total: "100", amountPaid: "40", writtenOff: "60" })).toBe("0.00");
+    expect(balanceDue({ total: "100", amountPaid: "40", writtenOff: "10" })).toBe("50.00");
   });
 
   it("activates a package by the club's rule", () => {
+    expect(shouldActivate({ total: "1000", amountPaid: "0", rule: "sale", percent: 50 })).toBe(true);
+    expect(shouldActivate({ total: "1000", amountPaid: "0", rule: "any", percent: 50 })).toBe(false);
     expect(shouldActivate({ total: "1000", amountPaid: "1", rule: "any", percent: 50 })).toBe(true);
     expect(shouldActivate({ total: "1000", amountPaid: "499", rule: "percent", percent: 50 })).toBe(false);
     expect(shouldActivate({ total: "1000", amountPaid: "500", rule: "percent", percent: 50 })).toBe(true);

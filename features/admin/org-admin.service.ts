@@ -2,7 +2,7 @@ import "server-only";
 
 // Admin panel writes that span clubs: club details, packages shared by
 // template, and rule settings (organisation defaults and club values).
-import { asc, count, eq } from "drizzle-orm";
+import { and, asc, count, eq, ne } from "drizzle-orm";
 import type { Tx } from "@/lib/db";
 import { clinics, clubRules, membershipPlans, members, orgSettings, roles, users } from "@/lib/db/schema";
 import { AppError, isUniqueViolation } from "@/lib/errors";
@@ -80,17 +80,45 @@ export async function upsertClubPackage(tx: Tx, clinicId: string, templateKey: s
     isActive: input.isActive,
   };
   try {
-    const [existing] = await tx.select({ id: membershipPlans.id }).from(membershipPlans).where(eq(membershipPlans.templateKey, templateKey)).limit(1);
+    const [existing] = await tx.select({ id: membershipPlans.id, price: membershipPlans.price }).from(membershipPlans).where(eq(membershipPlans.templateKey, templateKey)).limit(1);
     if (existing) {
       await tx.update(membershipPlans).set({ ...values, updatedAt: new Date() }).where(eq(membershipPlans.id, existing.id));
-      return "updated" as const;
+      return { kind: "updated" as const, previousPrice: existing.price };
     }
     await tx.insert(membershipPlans).values({ clinicId, templateKey, ...values });
-    return "created" as const;
+    return { kind: "created" as const, previousPrice: null };
   } catch (error) {
     if (isUniqueViolation(error)) throw new AppError(`A different package called "${input.name}" already exists at one of the clubs.`);
     throw error;
   }
+}
+
+/** The admin's clubs that have a plan for this template (enters each club in turn). */
+export async function templateClubs(tx: Tx, enterClub: (id: string) => Promise<void>, clubs: { id: string; name: string }[], templateKey: string) {
+  const out: { id: string; name: string }[] = [];
+  for (const club of clubs) {
+    await enterClub(club.id);
+    const [row] = await tx.select({ id: membershipPlans.id }).from(membershipPlans).where(eq(membershipPlans.templateKey, templateKey)).limit(1);
+    if (row) out.push(club);
+  }
+  return out;
+}
+
+/** Club in scope: the template's shared fields (not price or on-sale), for clubs kept out of the form. */
+export async function updateTemplateFields(tx: Tx, templateKey: string, input: PackageTemplateInput) {
+  await tx
+    .update(membershipPlans)
+    .set({
+      name: input.name,
+      description: input.description || null,
+      paidVisits: input.paidVisits,
+      freeVisits: input.freeVisits,
+      validityDays: input.validityDays,
+      assessmentsIncluded: input.assessmentsIncluded,
+      sortOrder: input.sortOrder,
+      updatedAt: new Date(),
+    })
+    .where(eq(membershipPlans.templateKey, templateKey));
 }
 
 /** Club in scope: stop selling the template's plan (sold packages are unaffected). */
@@ -157,9 +185,9 @@ export async function saveClubOverrides(tx: Tx, clinicId: string, rules: RuleOve
     .onConflictDoUpdate({ target: clubRules.clinicId, set: { rules: rules as Record<string, unknown>, updatedBy: actorId, updatedAt: new Date() } });
 }
 
-/** Number of clubs the organisation has (for the plan limit). Org scope. */
+/** Number of clubs the organisation has (for the plan limit; deleted clubs don't count). Org scope. */
 export async function orgClubCount(tx: Tx, organizationId: string): Promise<number> {
-  const [row] = await tx.select({ n: count() }).from(clinics).where(eq(clinics.organizationId, organizationId));
+  const [row] = await tx.select({ n: count() }).from(clinics).where(and(eq(clinics.organizationId, organizationId), ne(clinics.status, "closed")));
   return Number(row?.n ?? 0);
 }
 

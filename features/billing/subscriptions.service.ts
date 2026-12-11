@@ -6,7 +6,7 @@ import "server-only";
 // fast path, guarded by CHECK constraints; every change also writes an
 // append-only visit_credits row. Callers lock the subscription row first
 // (lockSubscription) so concurrent check-ins cannot oversell a visit.
-import { and, asc, desc, eq, inArray, lt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, lt, lte, ne, sql } from "drizzle-orm";
 import type { Tx } from "@/lib/db";
 import { subscriptions, visitCredits } from "@/lib/db/schema";
 import type { RuleValues } from "@/lib/club-rules/registry";
@@ -67,6 +67,14 @@ export async function releaseVisit(tx: Tx, subscriptionId: string, sessionId: st
   await ledger(tx, { clinicId: sub.clinicId, subscriptionId: sub.id, memberId: sub.memberId, kind: "release", visits: 1, sessionId, reason, recordedBy: actor });
 }
 
+/** Gives back a visit already used (a closed visit reversed by a manager). */
+export async function reverseConsumedVisit(tx: Tx, subscriptionId: string, sessionId: string, actor: string | null, reason: string) {
+  const sub = await lockSubscription(tx, subscriptionId);
+  if (sub.visitsConsumed <= 0) throw new AppError("No used visit to give back on this package.");
+  await tx.update(subscriptions).set({ visitsConsumed: sql`${subscriptions.visitsConsumed} - 1`, updatedAt: new Date() }).where(eq(subscriptions.id, sub.id));
+  await ledger(tx, { clinicId: sub.clinicId, subscriptionId: sub.id, memberId: sub.memberId, kind: "reverse", visits: 1, sessionId, reason, recordedBy: actor });
+}
+
 /** A manual correction of a package's visits (Admin panel / manager), with a reason. */
 export async function adjustVisits(tx: Tx, subscriptionId: string, delta: number, reason: string, actor: string | null) {
   const sub = await lockSubscription(tx, subscriptionId);
@@ -93,11 +101,20 @@ export async function settleExpired(tx: Tx, memberId: string, today: string, rul
     const remaining = visitsRemaining(sub);
     let carried = 0;
     if (remaining > 0 && sub.endsOn) {
+      // The renewal starting the next day, or within the club's grace days.
       const nextStart = addDaysToDateString(sub.endsOn, 1);
       const [successor] = await tx
         .select()
         .from(subscriptions)
-        .where(and(eq(subscriptions.memberId, memberId), eq(subscriptions.status, "active"), eq(subscriptions.startsOn, nextStart)))
+        .where(
+          and(
+            eq(subscriptions.memberId, memberId),
+            eq(subscriptions.status, "active"),
+            gte(subscriptions.startsOn, nextStart),
+            lte(subscriptions.startsOn, addDaysToDateString(nextStart, rules["packages.graceDays"])),
+          ),
+        )
+        .orderBy(asc(subscriptions.startsOn))
         .for("update")
         .limit(1);
       if (successor) {
@@ -151,6 +168,14 @@ export async function activateSubscription(tx: Tx, subscriptionId: string, rules
   const visits = snapshot.paidVisits + snapshot.freeVisits;
 
   let carried = 0;
+  // Renewed a few days late: the visits the last package lost when it ended
+  // still carry over within the club's grace days (once).
+  const lapsed = await lapsedWithinGrace(tx, sub.memberId, startsOn, rules["packages.graceDays"]);
+  let graceCarry: { from: Subscription; visits: number } | null = null;
+  if (lapsed) {
+    const visits = carryOverVisits({ remaining: visitsRemaining(lapsed), expired: false, rule: rules["packages.carryOver"], max: rules["packages.carryOverMax"] });
+    if (visits > 0) graceCarry = { from: lapsed, visits };
+  }
   const current = running ? others.find((o) => o.id === running.id) ?? null : null;
   if (current && running?.action === "replace_now") {
     const remaining = visitsRemaining(current);
@@ -166,6 +191,17 @@ export async function activateSubscription(tx: Tx, subscriptionId: string, rules
     // Stays in use until the day before; settleExpired then hands its unused
     // visits to this package, which starts the next day.
     await tx.update(subscriptions).set({ endsOn: running.endsOn, updatedAt: new Date() }).where(eq(subscriptions.id, current.id));
+  }
+
+  if (graceCarry) {
+    await tx
+      .update(subscriptions)
+      .set({ visitsAllocated: sql`${subscriptions.visitsAllocated} - ${graceCarry.visits}`, updatedAt: new Date() })
+      .where(eq(subscriptions.id, graceCarry.from.id));
+    // Those visits were logged as lost when the package ended: log them back first.
+    await ledger(tx, { clinicId: sub.clinicId, subscriptionId: graceCarry.from.id, memberId: sub.memberId, kind: "adjust", visits: graceCarry.visits, reason: "Restored: renewed within the grace days", recordedBy: actor });
+    await ledger(tx, { clinicId: sub.clinicId, subscriptionId: graceCarry.from.id, memberId: sub.memberId, kind: "carry_over", visits: -graceCarry.visits, reason: "Moved to the renewal (within the grace days)", recordedBy: actor });
+    carried += graceCarry.visits;
   }
 
   const [updated] = await tx
@@ -185,6 +221,155 @@ export async function activateSubscription(tx: Tx, subscriptionId: string, rules
   await ledger(tx, { clinicId: sub.clinicId, subscriptionId: sub.id, memberId: sub.memberId, kind: "allocate", visits, reason: snapshot.name, recordedBy: actor });
   if (carried > 0) await ledger(tx, { clinicId: sub.clinicId, subscriptionId: sub.id, memberId: sub.memberId, kind: "carry_over", visits: carried, reason: "Unused visits from the previous package", recordedBy: actor });
   return updated;
+}
+
+/**
+ * The member's package that ended (expired, with visits left) at most
+ * `graceDays` days before `startsOn`, and has not already handed visits on.
+ */
+async function lapsedWithinGrace(tx: Tx, memberId: string, startsOn: string, graceDays: number): Promise<Subscription | null> {
+  if (graceDays <= 0) return null;
+  const [row] = await tx
+    .select()
+    .from(subscriptions)
+    .where(
+      and(
+        eq(subscriptions.memberId, memberId),
+        eq(subscriptions.status, "expired"),
+        lt(subscriptions.endsOn, startsOn),
+        gte(subscriptions.endsOn, addDaysToDateString(startsOn, -1 - graceDays)),
+        sql`${subscriptions.visitsAllocated} > ${subscriptions.visitsConsumed} + ${subscriptions.visitsReserved}`,
+        sql`not exists (select 1 from app.visit_credits vc where vc.subscription_id = ${subscriptions.id} and vc.kind = 'carry_over' and vc.visits < 0)`,
+      ),
+    )
+    .orderBy(desc(subscriptions.endsOn))
+    .for("update")
+    .limit(1);
+  return row ?? null;
+}
+
+/** Days from `a` to `b` inclusive (both YYYY-MM-DD). */
+function spanDays(a: string, b: string): number {
+  return Math.round((Date.UTC(+b.slice(0, 4), +b.slice(5, 7) - 1, +b.slice(8, 10)) - Date.UTC(+a.slice(0, 4), +a.slice(5, 7) - 1, +a.slice(8, 10))) / 86_400_000) + 1;
+}
+
+/** Most days one freeze or one extension may add. */
+export const MAX_FREEZE_DAYS = 180;
+
+/** Packages starting after this one: moving its end date would overlap them. */
+async function assertNothingAfter(tx: Tx, sub: Subscription) {
+  const [later] = await tx
+    .select({ id: subscriptions.id })
+    .from(subscriptions)
+    .where(and(eq(subscriptions.memberId, sub.memberId), ne(subscriptions.id, sub.id), inArray(subscriptions.status, ["active", "pending_payment"]), gt(subscriptions.startsOn, sub.startsOn ?? "0000-01-01")))
+    .limit(1);
+  if (later) throw new AppError("This member already has a package after this one. Change that package first.");
+}
+
+function assertActiveWithDates(sub: Subscription): asserts sub is Subscription & { startsOn: string; endsOn: string } {
+  if (sub.status !== "active" || !sub.startsOn || !sub.endsOn) throw new AppError("Only an active package can be changed this way.");
+}
+
+/**
+ * Freezes a package (illness, travel): no visits from `from` to `until`, and
+ * the end date moves back by the same number of days.
+ */
+export async function freezePackage(tx: Tx, input: { subscriptionId: string; from: string; until: string; today: string }) {
+  const sub = await lockSubscription(tx, input.subscriptionId);
+  assertActiveWithDates(sub);
+  if (sub.endsOn < input.today) throw new AppError("This package has already ended.");
+  if (sub.pausedUntil && sub.pausedUntil >= input.today) throw new AppError("This package is already on hold. End that hold first.");
+  if (input.from < input.today) throw new AppError("A hold cannot start in the past.", { from: "Today or later" });
+  if (input.until < input.from) throw new AppError("The hold must end on or after its first day.", { until: "On or after the first day" });
+  if (input.from > sub.endsOn) throw new AppError("The hold must start before the package ends.", { from: "Before the package ends" });
+  const days = spanDays(input.from, input.until);
+  if (days > MAX_FREEZE_DAYS) throw new AppError(`A hold can be at most ${MAX_FREEZE_DAYS} days.`, { until: `At most ${MAX_FREEZE_DAYS} days` });
+  await assertNothingAfter(tx, sub);
+  const endsOn = addDaysToDateString(sub.endsOn, days);
+  await tx.update(subscriptions).set({ pausedFrom: input.from, pausedUntil: input.until, endsOn, updatedAt: new Date() }).where(eq(subscriptions.id, sub.id));
+  return { before: sub.endsOn, after: endsOn, days };
+}
+
+/** Ends a hold early (from today): the end date comes forward by the days not used. */
+export async function endFreeze(tx: Tx, input: { subscriptionId: string; today: string }) {
+  const sub = await lockSubscription(tx, input.subscriptionId);
+  assertActiveWithDates(sub);
+  if (!sub.pausedFrom || !sub.pausedUntil || sub.pausedUntil < input.today) throw new AppError("This package is not on hold.");
+  await assertNothingAfter(tx, sub);
+  // Not started yet: drop it entirely. Running: it ends yesterday.
+  const newUntil = sub.pausedFrom >= input.today ? null : addDaysToDateString(input.today, -1);
+  const unused = newUntil ? spanDays(input.today, sub.pausedUntil) : spanDays(sub.pausedFrom, sub.pausedUntil);
+  const endsOn = addDaysToDateString(sub.endsOn, -unused);
+  await tx
+    .update(subscriptions)
+    .set({ pausedFrom: newUntil ? sub.pausedFrom : null, pausedUntil: newUntil, endsOn, updatedAt: new Date() })
+    .where(eq(subscriptions.id, sub.id));
+  return { before: sub.endsOn, after: endsOn };
+}
+
+/** Moves a package's end date later by `days` (goodwill, club closure). */
+export async function extendPackage(tx: Tx, input: { subscriptionId: string; days: number; today: string }) {
+  const sub = await lockSubscription(tx, input.subscriptionId);
+  assertActiveWithDates(sub);
+  if (input.days < 1 || input.days > MAX_FREEZE_DAYS) throw new AppError(`Extend by 1 to ${MAX_FREEZE_DAYS} days.`, { days: `1 to ${MAX_FREEZE_DAYS}` });
+  await assertNothingAfter(tx, sub);
+  const endsOn = addDaysToDateString(sub.endsOn, input.days);
+  await tx.update(subscriptions).set({ endsOn, updatedAt: new Date() }).where(eq(subscriptions.id, sub.id));
+  return { before: sub.endsOn, after: endsOn };
+}
+
+/**
+ * Cancels a package: its remaining visits are removed (ledger row) and it
+ * stops giving visits. Money is handled by the caller (refund, write-off).
+ */
+export async function cancelSubscription(tx: Tx, input: { subscriptionId: string; reason: string; actor: string | null }) {
+  const sub = await lockSubscription(tx, input.subscriptionId);
+  if (sub.status === "cancelled") throw new AppError("This package is already cancelled.");
+  if (sub.visitsReserved > 0) throw new AppError("The member is checked in on this package. Check them out first.");
+  const remaining = visitsRemaining(sub);
+  await tx
+    .update(subscriptions)
+    .set({ status: "cancelled", cancelledAt: new Date(), cancelReason: input.reason, visitsAllocated: sub.visitsConsumed, updatedAt: new Date() })
+    .where(eq(subscriptions.id, sub.id));
+  if (remaining > 0 && sub.status === "active") {
+    await ledger(tx, { clinicId: sub.clinicId, subscriptionId: sub.id, memberId: sub.memberId, kind: "expire", visits: -remaining, reason: `Cancelled: ${input.reason}`, recordedBy: input.actor });
+  }
+  return { sub, remaining };
+}
+
+/**
+ * Changes when a package starts, while none of its visits are used: a package
+ * waiting for payment just records the new date; an active one gets new dates.
+ */
+export async function changePackageStart(tx: Tx, input: { subscriptionId: string; startsOn: string; today: string; rules: RuleValues }) {
+  const sub = await lockSubscription(tx, input.subscriptionId);
+  if (sub.status !== "active" && sub.status !== "pending_payment") throw new AppError("Only an active or unpaid package can be moved.");
+  if (sub.visitsConsumed > 0 || sub.visitsReserved > 0) throw new AppError("Visits have been used on this package, so its start date cannot change.");
+  if (sub.pausedFrom) throw new AppError("This package has a hold. End the hold before moving it.");
+  const snapshot = sub.planSnapshot as PlanSnapshot;
+  const others = await tx
+    .select({ id: subscriptions.id, startsOn: subscriptions.startsOn, endsOn: subscriptions.endsOn })
+    .from(subscriptions)
+    .where(and(eq(subscriptions.memberId, sub.memberId), eq(subscriptions.status, "active"), ne(subscriptions.id, sub.id)));
+  const plan = planPackageStart({ today: input.today, validityDays: snapshot.validityDays, rule: input.rules["packages.renewalStarts"], requested: input.startsOn, active: others });
+  if (!plan.ok) return { ok: false as const, refusal: plan.refusal };
+  if (plan.plan.running) throw new AppError("Another package is running on that date. Choose a date after it ends.", { startsOn: "After the running package" });
+  if (sub.status === "pending_payment") {
+    await tx.update(subscriptions).set({ requestedStart: input.startsOn, updatedAt: new Date() }).where(eq(subscriptions.id, sub.id));
+  } else {
+    await tx.update(subscriptions).set({ startsOn: plan.plan.startsOn, endsOn: plan.plan.endsOn, requestedStart: input.startsOn, updatedAt: new Date() }).where(eq(subscriptions.id, sub.id));
+  }
+  return { ok: true as const, before: sub.startsOn ?? sub.requestedStart, startsOn: plan.plan.startsOn, endsOn: plan.plan.endsOn };
+}
+
+/** A package's credit history, newest first (the profile's "Visit history"). */
+export async function packageLedger(tx: Tx, memberId: string, limit = 100) {
+  return tx
+    .select()
+    .from(visitCredits)
+    .where(eq(visitCredits.memberId, memberId))
+    .orderBy(desc(visitCredits.createdAt))
+    .limit(limit);
 }
 
 /** The package to show for a member: the running one, else the next to start, else the latest. */

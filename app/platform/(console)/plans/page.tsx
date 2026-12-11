@@ -6,9 +6,11 @@ import { withPlatform } from "@/lib/db";
 import { listPlans } from "@/features/platform/plans.service";
 import { MODULES, OFFERED_MODULE_KEYS, isModuleKey } from "@/lib/access/modules";
 import { roleName, SEAT_ROLE_KEYS } from "@/lib/access/seats";
-import { CreatePlanDialog, EditPlanDialog } from "./PlanForms";
+import { formatMoney } from "@/lib/money";
+import { BILLING_CYCLES } from "@/features/platform/subscription-rules";
+import { ClonePlanDialog, CreatePlanDialog, EditPlanDialog } from "./PlanForms";
 
-export const metadata = { title: "Plans · Operations console" };
+export const metadata = { title: "Plans · Super Admin" };
 
 export default async function PlansPage() {
   const operator = await requireOperator();
@@ -27,7 +29,7 @@ export default async function PlansPage() {
       <PageHeader
         icon={Layers}
         title="Plans"
-        description="Which optional modules each plan includes, and how many staff accounts per role. An organisation with no plan has every optional module off and no limits."
+        description="Which optional modules each plan includes, its limits and its price. Every organisation needs a plan: one without a plan has every optional module off and no limits."
         actions={canEdit ? <CreatePlanDialog modules={moduleOptions} /> : undefined}
       />
 
@@ -50,16 +52,44 @@ export default async function PlansPage() {
                   {!plan.isActive && <StatusBadge tone="neutral">Retired</StatusBadge>}
                 </span>
               }
-              description={`${plan.organizationCount} organisation${plan.organizationCount === 1 ? "" : "s"} · ${plan.maxClubs ? `up to ${plan.maxClubs} clubs` : "any number of clubs"}`}
+              description={[
+                `${plan.organizationCount} organisation${plan.organizationCount === 1 ? "" : "s"}`,
+                plan.maxClubs ? `up to ${plan.maxClubs} clubs` : "any number of clubs",
+                plan.maxAdmins ? `up to ${plan.maxAdmins} admin users` : "any number of admin users",
+              ].join(" · ")}
               actions={
                 canEdit ? (
-                  <EditPlanDialog
-                    plan={{ id: plan.id, name: plan.name, description: plan.description, maxClubs: plan.maxClubs, isActive: plan.isActive, modules: plan.modules, seatLimits: plan.seatLimits }}
-                    modules={moduleOptions}
-                  />
+                  <>
+                    <ClonePlanDialog id={plan.id} name={plan.name} />
+                    <EditPlanDialog
+                      plan={{
+                        id: plan.id,
+                        name: plan.name,
+                        description: plan.description,
+                        maxClubs: plan.maxClubs,
+                        maxAdmins: plan.maxAdmins,
+                        price: plan.price,
+                        billingCycle: plan.billingCycle,
+                        isActive: plan.isActive,
+                        modules: plan.modules,
+                        seatLimits: plan.seatLimits,
+                      }}
+                      modules={moduleOptions}
+                    />
+                  </>
                 ) : undefined
               }
             >
+              <p className="mb-4 text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                {plan.price ? (
+                  <>
+                    {formatMoney(plan.price, "INR")}
+                    <span className="font-normal text-zinc-500"> {BILLING_CYCLES.find((c) => c.value === plan.billingCycle)?.label.toLowerCase() ?? "per cycle not set"}</span>
+                  </>
+                ) : (
+                  <span className="font-normal text-zinc-500">No price set</span>
+                )}
+              </p>
               {plan.description && <p className="mb-4 text-sm text-zinc-600 dark:text-zinc-400">{plan.description}</p>}
               <ul className="space-y-2 text-sm">
                 <li className="flex items-center justify-between">

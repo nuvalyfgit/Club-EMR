@@ -20,6 +20,8 @@ export const clinicSettings = appSchema.table("clinic_settings", {
   letterheadText: text("letterhead_text"),
   footerText: text("footer_text"),
   currency: varchar("currency", { length: 3 }).notNull().default("INR"),
+  /** Club logo as a small data: URL (PNG, JPEG or WebP, at most ~150 KB), shown on member pages, invoices and reports. */
+  logoDataUrl: text("logo_data_url"),
   /** Seeds the rotating check-in code shown at reception. Encrypted. */
   checkinSecret: encryptedText("clinic_settings", "checkin_secret").notNull(),
   updatedBy: uuid("updated_by"),

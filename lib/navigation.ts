@@ -21,6 +21,7 @@ const CLUB_NAV: NavDef[] = [
   { label: "Dashboard", href: "/dashboard", icon: "gauge", exact: true, anyOf: ["attendance:read", "registrations:review"] },
   { label: "Requests", href: "/requests", icon: "inbox", permission: "registrations:review" },
   { label: "Members", href: "/members", icon: "users", permission: "members:read" },
+  { label: "Renewals", href: "/renewals", icon: "alarm", permission: "members:read" },
   { label: "Attendance", href: "/attendance", icon: "door", permission: "attendance:read" },
   { label: "Billing", href: "/billing", icon: "billing", permission: "billing:read" },
   { label: "Nutrition", href: "/nutrition", icon: "apple", permission: "nutrition:read", module: "nutrition" },
@@ -42,15 +43,17 @@ export function clinicNav(ctx: ClinicContext): NavItem[] {
 
 export function adminNav(ctx: AdminContext): NavItem[] {
   const items: (NavItem & { module?: ModuleKey; ownerOnly?: boolean })[] = [
+    // Daily work first, then setup (BP-13).
     { label: "Dashboard", href: "/admin", icon: "gauge", exact: true },
-    { label: "Clubs", href: "/admin/clubs", icon: "building" },
-    { label: "Staff", href: "/admin/staff", icon: "staff" },
-    { label: "Packages", href: "/admin/packages", icon: "ticket" },
-    { label: "Settings", href: "/admin/settings", icon: "sliders" },
-    { label: "Reports", href: "/admin/reports", icon: "chart", module: "reports" },
     { label: "Members", href: "/admin/members", icon: "users" },
     { label: "Finance", href: "/admin/finance", icon: "billing" },
-    { label: "Nutrition ranges", href: "/admin/nutrition", icon: "scale", module: "nutrition" },
+    { label: "Reports", href: "/admin/reports", icon: "chart", module: "reports" },
+    { section: "Setup", label: "Clubs", href: "/admin/clubs", icon: "building" },
+    { section: "Setup", label: "Packages", href: "/admin/packages", icon: "ticket" },
+    { section: "Setup", label: "Staff", href: "/admin/staff", icon: "staff" },
+    { section: "Setup", label: "Settings", href: "/admin/settings", icon: "sliders" },
+    { section: "Setup", label: "Nutrition ranges", href: "/admin/nutrition", icon: "scale", module: "nutrition" },
+    { section: "Setup", label: "QR posters", href: "/admin/qr-sheet", icon: "qr" },
     { section: "Organisation", label: "Admin users", href: "/admin/admins", icon: "shield", ownerOnly: true },
     { section: "Organisation", label: "Audit trail", href: "/admin/audit", icon: "history" },
     { section: "Account", label: "My account", href: "/admin/account", icon: "key" },

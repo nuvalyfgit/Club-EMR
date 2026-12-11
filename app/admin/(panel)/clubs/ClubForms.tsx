@@ -8,12 +8,13 @@ import { ActionForm, Field, SelectInput, SubmitButton, TextArea, TextInput } fro
 import { FormDialog } from "@/components/app/dialogs";
 import { buttonClass } from "@/components/app/buttons";
 import { addClubAction, updateClubAction } from "@/features/admin/org-admin.actions";
+import { humanize } from "@/features/attendance/visit-labels";
 
 export const TIMEZONES = ["Asia/Kolkata", "Asia/Dubai", "Asia/Singapore", "Asia/Kathmandu", "Asia/Dhaka", "Asia/Colombo", "Europe/London", "America/New_York", "Australia/Sydney"];
 
 function timezoneOptions(current?: string) {
   const list = current && !TIMEZONES.includes(current) ? [current, ...TIMEZONES] : TIMEZONES;
-  return list.map((z) => ({ value: z, label: z.replace("_", " ") }));
+  return list.map((z) => ({ value: z, label: humanize(z) }));
 }
 
 export function AddClubDialog() {
@@ -81,8 +82,9 @@ export type ClubDetails = {
   contactPhone: string | null;
 };
 
-export function ClubDetailsForm({ club }: { club: ClubDetails }) {
+export function ClubDetailsForm({ club, readOnly = false }: { club: ClubDetails; readOnly?: boolean }) {
   return (
+    <fieldset disabled={readOnly} className="m-0 min-w-0 border-0 p-0">
     <ActionForm action={updateClubAction} successMessage="Club details saved">
       <input type="hidden" name="clubId" value={club.id} />
       <div className="grid gap-5 sm:grid-cols-2">
@@ -130,8 +132,9 @@ export function ClubDetailsForm({ club }: { club: ClubDetails }) {
           <TextInput name="contactPhone" type="tel" maxLength={20} defaultValue={club.contactPhone ?? ""} />
         </Field>
       </div>
-      <SubmitButton pendingLabel="Saving...">Save details</SubmitButton>
+      {!readOnly && <SubmitButton pendingLabel="Saving...">Save details</SubmitButton>}
     </ActionForm>
+    </fieldset>
   );
 }
 

@@ -1,17 +1,21 @@
-import { Check, Inbox, MessageSquareWarning, X } from "lucide-react";
-import { ActionButton } from "@/components/app/action-button";
+import Link from "next/link";
+import { Inbox, MessageSquareWarning, X } from "lucide-react";
 import { LiveRefresh } from "@/components/app/live-refresh";
 import { EmptyState, PageHeader, PageShell, Panel } from "@/components/app/page";
 import { ReasonDialog } from "@/components/app/reason-dialog";
 import { StatusBadge } from "@/components/app/status-badge";
 import { requireClinic } from "@/lib/auth/clinic-session";
-import { formatDateTime, formatRelative } from "@/lib/format";
+import { formatDate, formatDateTime, formatRelative } from "@/lib/format";
 import { formatMobile } from "@/lib/phone";
 import { findMembersByMobile } from "@/features/members/members.service";
 import { listRequests, recentDecisions } from "@/features/members/registration.service";
 import { REQUEST_STATUS_LABELS } from "@/features/members/member-rules";
 import { withClub } from "@/features/club/page-data";
-import { approveRequestAction, rejectRequestAction, requestCorrectionAction } from "@/features/club/members.actions";
+import { HEALTH_FLAGS } from "@/features/member/health-flags";
+import { rejectRequestAction, requestCorrectionAction } from "@/features/club/members.actions";
+import { ApproveControls } from "./ApproveControls";
+
+const HEALTH_LABEL: Record<string, string> = Object.fromEntries(HEALTH_FLAGS.map((f) => [f.key, f.en]));
 
 export const metadata = { title: "Requests" };
 
@@ -19,7 +23,7 @@ export default async function RequestsPage() {
   const ctx = await requireClinic({ permission: "registrations:review" });
   const data = await withClub(ctx, async (tx, { club, rules }) => {
     const open = await listRequests(tx);
-    const withMatches = await Promise.all(open.map(async (r) => ({ ...r, matches: (await findMembersByMobile(tx, r.mobile)).map((m) => m.memberCode) })));
+    const withMatches = await Promise.all(open.map(async (r) => ({ ...r, matches: (await findMembersByMobile(tx, r.mobile)).map((m) => ({ id: m.id, code: m.memberCode, name: m.fullName })) })));
     return { club, rules, open: withMatches, decided: await recentDecisions(tx, 15) };
   });
   const tz = data.club.timezone;
@@ -32,11 +36,11 @@ export default async function RequestsPage() {
       <PageHeader
         icon={Inbox}
         eyebrow={data.club.displayName}
-        title="Registration requests"
+        title="Requests"
         description={
           data.rules["registration.approval"] === "automatic"
             ? "This club approves new members automatically. Requests only wait here if something needs a check."
-            : "New members who registered by scanning the club QR code. Approve to create their membership."
+            : "New members who registered by scanning the club QR code. Approve to add them as members."
         }
       />
 
@@ -62,16 +66,36 @@ export default async function RequestsPage() {
                     <p className="text-xs text-zinc-500" title={formatDateTime(r.submittedAt, tz)}>
                       Registered {formatRelative(r.submittedAt)} · consent notice v{r.noticeVersion}
                     </p>
+                    {(r.referredBy || r.extra?.dateOfBirth || r.details) && (
+                      <dl className="grid gap-x-6 gap-y-1 pt-1 text-sm text-zinc-700 sm:grid-cols-2 dark:text-zinc-300">
+                        {r.extra?.dateOfBirth && <Detail label="Date of birth" value={formatDate(r.extra.dateOfBirth, "UTC")} />}
+                        {r.referredBy && <Detail label="Invited by" value={r.referredBy} />}
+                        {r.details?.emergencyName && <Detail label="Emergency contact" value={`${r.details.emergencyName}${r.details.emergencyMobile ? `, ${formatMobile(r.details.emergencyMobile)}` : ""}`} />}
+                        {r.details?.guardianName && (
+                          <Detail
+                            label="Parent or guardian"
+                            value={`${r.details.guardianName}${r.details.guardianMobile ? `, ${formatMobile(r.details.guardianMobile)}` : ""}${r.extra?.guardianConsent === "yes" ? " (consented)" : ""}`}
+                          />
+                        )}
+                        {(r.details?.health?.length || r.details?.healthNote) && (
+                          <Detail label="Health" value={[...(r.details?.health ?? []).map((h) => HEALTH_LABEL[h] ?? h), r.details?.healthNote].filter(Boolean).join(", ")} warn />
+                        )}
+                      </dl>
+                    )}
                     {r.matches.length > 0 && (
-                      <p className="pt-1">
-                        <StatusBadge tone="warning">Mobile already used by {r.matches.join(", ")}</StatusBadge>
+                      <p className="flex flex-wrap items-center gap-2 pt-1 text-sm">
+                        <StatusBadge tone="warning">Mobile already used</StatusBadge>
+                        {r.matches.map((m) => (
+                          <Link key={m.id} href={`/members/${m.id}`} className="text-(--accent-text) hover:underline">
+                            {m.name} ({m.code})
+                          </Link>
+                        ))}
+                        <span className="text-xs text-zinc-500">Same person? Reject this request and use the existing member.</span>
                       </p>
                     )}
                   </div>
                   <div className="flex flex-shrink-0 flex-wrap gap-2">
-                    <ActionButton action={approveRequestAction} input={{ requestId: r.id }} variant="primary" successMessage={`${r.fullName} approved`}>
-                      <Check className="h-4 w-4" /> Approve
-                    </ActionButton>
+                    <ApproveControls requestId={r.id} fullName={r.fullName} />
                     <ReasonDialog
                       action={requestCorrectionAction}
                       hidden={{ requestId: r.id }}
@@ -133,7 +157,13 @@ export default async function RequestsPage() {
           <ul className="divide-y divide-zinc-100 dark:divide-zinc-800">
             {data.decided.map((r) => (
               <li key={r.id} className="flex items-center justify-between gap-4 px-6 py-3 lg:px-8">
-                <span className="text-sm text-zinc-800 dark:text-zinc-200">{r.fullName}</span>
+                {r.memberId ? (
+                  <Link href={`/members/${r.memberId}`} className="text-sm text-zinc-800 hover:underline dark:text-zinc-200">
+                    {r.fullName}
+                  </Link>
+                ) : (
+                  <span className="text-sm text-zinc-800 dark:text-zinc-200">{r.fullName}</span>
+                )}
                 <span className="flex items-center gap-3 text-xs text-zinc-500">
                   {r.reviewedAt && formatRelative(r.reviewedAt)}
                   <StatusBadge tone={r.status === "approved" ? "success" : "danger"}>{REQUEST_STATUS_LABELS[r.status] ?? r.status}</StatusBadge>
@@ -144,5 +174,14 @@ export default async function RequestsPage() {
         )}
       </Panel>
     </PageShell>
+  );
+}
+
+function Detail({ label, value, warn }: { label: string; value: string; warn?: boolean }) {
+  return (
+    <div className="flex gap-2">
+      <dt className="text-zinc-500">{label}:</dt>
+      <dd className={warn ? "font-medium text-amber-700 dark:text-amber-400" : undefined}>{value}</dd>
+    </div>
   );
 }

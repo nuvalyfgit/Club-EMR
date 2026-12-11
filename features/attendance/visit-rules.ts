@@ -1,4 +1,23 @@
 // Pure rules for check-in and check-out (unit tested).
+import { isValidTimeString, toZonedDateTime, zonedTimeToUtc } from "@/lib/time";
+
+/** True when a visit was opened on an earlier club day than `today` (a forgotten check-out). */
+export function openedOnEarlierDay(checkInAt: Date, today: string, timeZone: string): boolean {
+  return toZonedDateTime(checkInAt, timeZone).date < today;
+}
+
+/**
+ * When to close a visit left open from an earlier day: the club's closing time
+ * on the day it was opened, or the end of that day if it was opened after
+ * closing (or no valid closing time is set). Never before the check-in.
+ */
+export function staleCloseInstant(checkInAt: Date, closingTime: string, timeZone: string): Date {
+  const day = toZonedDateTime(checkInAt, timeZone).date;
+  const atClosing = isValidTimeString(closingTime) ? zonedTimeToUtc(day, closingTime, timeZone) : null;
+  if (atClosing && atClosing > checkInAt) return atClosing;
+  const endOfDay = zonedTimeToUtc(day, "23:59", timeZone);
+  return endOfDay > checkInAt ? endOfDay : checkInAt;
+}
 
 export type SubscriptionState = {
   id: string;
@@ -8,7 +27,21 @@ export type SubscriptionState = {
   visitsAllocated: number;
   visitsConsumed: number;
   visitsReserved: number;
+  /** A freeze: no visits between these days (inclusive). */
+  pausedFrom?: string | null;
+  pausedUntil?: string | null;
 };
+
+/** True when `today` falls inside the package's freeze. */
+export function isPaused(s: Pick<SubscriptionState, "pausedFrom" | "pausedUntil">, today: string): boolean {
+  return !!s.pausedFrom && !!s.pausedUntil && s.pausedFrom <= today && s.pausedUntil >= today;
+}
+
+/** "HH:MM" `now` is within [open, close). Both times club-local; a close before open spans midnight. */
+export function withinHours(now: string, open: string, close: string): boolean {
+  if (open === close) return true;
+  return open < close ? now >= open && now < close : now >= open || now < close;
+}
 
 export function visitsRemaining(s: Pick<SubscriptionState, "visitsAllocated" | "visitsConsumed" | "visitsReserved">): number {
   return Math.max(0, s.visitsAllocated - s.visitsConsumed - s.visitsReserved);
@@ -16,7 +49,7 @@ export function visitsRemaining(s: Pick<SubscriptionState, "visitsAllocated" | "
 
 /** A subscription that can give a visit today. */
 export function isUsable(s: SubscriptionState, today: string): boolean {
-  return s.status === "active" && (!s.startsOn || s.startsOn <= today) && (!s.endsOn || s.endsOn >= today) && visitsRemaining(s) > 0;
+  return s.status === "active" && (!s.startsOn || s.startsOn <= today) && (!s.endsOn || s.endsOn >= today) && !isPaused(s, today) && visitsRemaining(s) > 0;
 }
 
 /** The subscription a check-in should use: the one that ends first among usable ones. */

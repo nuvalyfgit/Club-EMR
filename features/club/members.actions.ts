@@ -3,13 +3,17 @@
 // Club panel: members and registration requests.
 import { z } from "zod";
 import { clinicAction } from "@/lib/auth/actions";
+import { can } from "@/lib/auth/clinic-session";
+import { memberConsents, members } from "@/lib/db/schema";
+import { eq } from "drizzle-orm";
 import { AppError } from "@/lib/errors";
 import { normalizeMobile } from "@/lib/phone";
 import { DEFAULT_COUNTRY_CODE } from "@/lib/config";
-import { idField, optionalEmail, optionalInt, optionalNumber, optionalText, requiredText } from "@/lib/validation";
-import { createMember, forgetDevices, updateMember } from "@/features/members/members.service";
-import { approveRequest, rejectRequest, requestCorrection } from "@/features/members/registration.service";
-import { registrationProblems } from "@/features/members/member-rules";
+import { checkbox, idField, optionalEmail, optionalInt, optionalNumber, optionalText, requiredText } from "@/lib/validation";
+import { createMember, forgetDevices, getMember, markDuplicate, setMemberStatus, updateBody, updateMember } from "@/features/members/members.service";
+import { approveRequest, currentNotice, rejectRequest, requestCorrection } from "@/features/members/registration.service";
+import { guardianProblems, registrationProblems } from "@/features/members/member-rules";
+import { anonymiseMember, CONSENT_PURPOSES, withdrawConsent } from "@/features/members/privacy.service";
 import { clubScope } from "./club-context";
 
 const mobileField = z
@@ -26,6 +30,20 @@ const mobileField = z
 
 const sexField = z.enum(["male", "female", "other"]).optional();
 
+const optionalMobile = z
+  .string()
+  .trim()
+  .optional()
+  .transform((v, ctx) => {
+    if (!v) return undefined;
+    const n = normalizeMobile(v, DEFAULT_COUNTRY_CODE);
+    if (!n) {
+      ctx.addIssue({ code: "custom", message: "Enter a valid mobile number" });
+      return z.NEVER;
+    }
+    return n;
+  });
+
 const addSchema = z.object({
   fullName: requiredText(100, "Name"),
   mobile: mobileField,
@@ -34,21 +52,44 @@ const addSchema = z.object({
   age: optionalInt(1, 120, "Age"),
   weightKg: optionalNumber(10, 400, "Weight"),
   heightCm: optionalNumber(50, 250, "Height"),
+  referredBy: optionalText(200),
+  guardianName: optionalText(100),
+  guardianMobile: optionalMobile,
+  /** The member (or their guardian) read the club's privacy notice and agreed. */
+  consent: checkbox,
 });
 
 export const addMemberAction = clinicAction({ name: "member.add", permission: "members:write", schema: addSchema }, async ({ session, db, audit }, input) =>
   db(async (tx) => {
     const { club, rules, today } = await clubScope(tx, session.clinicId);
-    const problems = registrationProblems({ fullName: input.fullName, age: input.age, weightKg: input.weightKg }, rules);
+    if (!input.consent) throw new AppError("The member must agree to the privacy notice before their details are saved.", { consent: "Required" });
+    const problems = { ...registrationProblems({ fullName: input.fullName, age: input.age, weightKg: input.weightKg }, rules), ...guardianProblems(input) };
     if (Object.keys(problems).length) throw new AppError(Object.values(problems)[0], problems);
+    const minor = input.age !== null && input.age < 18;
     const member = await createMember(
       tx,
       club,
-      { ...input, email: input.email ?? null, sex: input.sex ?? null, source: "reception", approvedBy: session.userId, createdBy: session.userId },
+      {
+        fullName: input.fullName,
+        mobile: input.mobile,
+        email: input.email ?? null,
+        sex: input.sex ?? null,
+        age: input.age,
+        weightKg: input.weightKg,
+        heightCm: input.heightCm,
+        referredBy: input.referredBy ?? null,
+        details: minor ? { guardianName: input.guardianName ?? undefined, guardianMobile: input.guardianMobile } : null,
+        source: "reception",
+        approvedBy: session.userId,
+        createdBy: session.userId,
+      },
       rules,
       today,
     );
-    await audit(tx, { action: "MEMBER_ADDED", targetType: "member", targetId: member.id, memberId: member.id, details: { memberCode: member.memberCode, source: "reception" } });
+    // The consent the member gave at the desk, against the notice shown to them (SC-2).
+    const notice = await currentNotice(tx, club.id, rules);
+    await tx.insert(memberConsents).values({ clinicId: club.id, memberId: member.id, purpose: "data_collection", noticeVersion: notice.version, granted: true, source: "reception", recordedBy: session.userId });
+    await audit(tx, { action: "MEMBER_ADDED", targetType: "member", targetId: member.id, memberId: member.id, details: { memberCode: member.memberCode, source: "reception", consentNotice: notice.version, guardian: minor } });
     return { id: member.id };
   }),
 );
@@ -63,18 +104,76 @@ const updateSchema = z.object({
   age: optionalInt(1, 120, "Age"),
   heightCm: optionalNumber(50, 250, "Height"),
   notes: optionalText(2000),
-  status: z.enum(["active", "inactive", "blocked"]),
 });
 
 export const updateMemberAction = clinicAction({ name: "member.update", permission: "members:write", schema: updateSchema }, async ({ session, db, audit }, input) =>
   db(async (tx) => {
     const { rules, today } = await clubScope(tx, session.clinicId);
     const { memberId, ...fields } = input;
-    const { before } = await updateMember(tx, memberId, { ...fields, email: fields.email ?? null, sex: fields.sex ?? null, notes: fields.notes ?? null }, rules, today);
-    const changes = Object.keys(fields).filter((k) => k !== "notes" && String((before as Record<string, unknown>)[k] ?? "") !== String((fields as Record<string, unknown>)[k] ?? ""));
-    await audit(tx, { action: "MEMBER_UPDATED", targetType: "member", targetId: memberId, memberId, details: { changes, status: fields.status } });
+    const current = await getMember(tx, memberId);
+    if (!current) throw new AppError("Member not found.");
+    // A new number moves the member's phone access: Club Managers only (RP-3).
+    if (fields.mobile !== current.mobile && !can(session, "members:status")) {
+      throw new AppError("You are not allowed to change a member's mobile number. Ask a Club Manager.", { mobile: "Ask a Club Manager" });
+    }
+    // Age and height are body details: staff without members:body keep what is there.
+    const body = can(session, "members:body") ? {} : { age: current.age, heightCm: current.heightCm === null ? null : Number(current.heightCm), dateOfBirth: current.dateOfBirth };
+    const next = { ...fields, ...body, email: fields.email ?? null, sex: fields.sex ?? null, notes: fields.notes ?? null, status: current.status };
+    const { before } = await updateMember(tx, memberId, next, rules, today);
+    const changes = Object.keys(fields).filter((k) => k !== "notes" && String((before as Record<string, unknown>)[k] ?? "") !== String((next as Record<string, unknown>)[k] ?? ""));
+    await audit(tx, { action: "MEMBER_UPDATED", targetType: "member", targetId: memberId, memberId, details: { changes } });
     return { id: memberId };
   }),
+);
+
+/** Block, deactivate or re-activate, with a reason (RP-3, UI-11). */
+export const setMemberStatusAction = clinicAction(
+  { name: "member.status", permission: "members:status", schema: z.object({ memberId: idField, status: z.enum(["active", "inactive", "blocked"]), reason: requiredText(300, "Reason") }) },
+  async ({ db, audit }, input) =>
+    db(async (tx) => {
+      const { before } = await setMemberStatus(tx, input.memberId, input.status);
+      await audit(tx, {
+        action: input.status === "blocked" ? "MEMBER_BLOCKED" : input.status === "inactive" ? "MEMBER_DEACTIVATED" : "MEMBER_REACTIVATED",
+        targetType: "member",
+        targetId: input.memberId,
+        memberId: input.memberId,
+        severity: input.status === "blocked" ? "warning" : "info",
+        details: { from: before, to: input.status, reason: input.reason },
+      });
+    }),
+);
+
+/** Age, height and weight: reception or a coach (UI-12, UI-14). */
+export const updateBodyAction = clinicAction(
+  {
+    name: "member.body",
+    permission: "members:body",
+    schema: z.object({ memberId: idField, age: optionalInt(1, 120, "Age"), heightCm: optionalNumber(50, 250, "Height"), weightKg: optionalNumber(10, 400, "Weight") }),
+  },
+  async ({ session, db, audit }, input) =>
+    db(async (tx) => {
+      const { rules, today } = await clubScope(tx, session.clinicId);
+      if (input.age !== null && (input.age < rules["registration.ageMin"] || input.age > rules["registration.ageMax"])) {
+        throw new AppError(`Age must be between ${rules["registration.ageMin"]} and ${rules["registration.ageMax"]}.`, { age: "Outside the club's limits" });
+      }
+      const { before } = await updateBody(tx, input.memberId, { age: input.age, heightCm: input.heightCm, weightKg: input.weightKg }, today);
+      await audit(tx, { action: "MEMBER_BODY_UPDATED", targetType: "member", targetId: input.memberId, memberId: input.memberId, details: { before, after: { age: input.age, heightCm: input.heightCm, weightKg: input.weightKg } } });
+    }),
+);
+
+/** Marks a member as a duplicate of another (UI-10, MB-11). */
+export const markDuplicateAction = clinicAction(
+  { name: "member.duplicate", permission: "members:status", schema: z.object({ memberId: idField, keepCode: requiredText(30, "Member ID"), takeMobile: checkbox }) },
+  async ({ session, db, audit }, input) =>
+    db(async (tx) => {
+      const { rules, today } = await clubScope(tx, session.clinicId);
+      const [keep] = await tx.select({ id: members.id }).from(members).where(eq(members.memberCode, input.keepCode.trim().toUpperCase())).limit(1);
+      if (!keep) throw new AppError("No member has that ID.", { keepCode: "Not found" });
+      const { dup, keep: kept } = await markDuplicate(tx, { duplicateId: input.memberId, keepId: keep.id, takeMobile: input.takeMobile, rules, today });
+      await audit(tx, { action: "MEMBER_MARKED_DUPLICATE", targetType: "member", targetId: dup.id, memberId: dup.id, severity: "warning", details: { keep: kept.memberCode, takeMobile: input.takeMobile } });
+      await audit(tx, { action: "MEMBER_DUPLICATE_KEPT", targetType: "member", targetId: kept.id, memberId: kept.id, details: { duplicate: dup.memberCode, takeMobile: input.takeMobile } });
+      return { keepId: kept.id };
+    }),
 );
 
 export const forgetDevicesAction = clinicAction({ name: "member.forget_devices", permission: "members:write", schema: z.object({ memberId: idField }) }, async ({ db, audit }, input) =>
@@ -88,11 +187,11 @@ export const forgetDevicesAction = clinicAction({ name: "member.forget_devices",
 // Registration requests
 // ---------------------------------------------------------------------------
 
-export const approveRequestAction = clinicAction({ name: "registration.approve", permission: "registrations:review", schema: z.object({ requestId: idField }) }, async ({ session, db, audit }, input) =>
+export const approveRequestAction = clinicAction({ name: "registration.approve", permission: "registrations:review", schema: z.object({ requestId: idField, fullName: optionalText(100) }) }, async ({ session, db, audit }, input) =>
   db(async (tx) => {
     const { club, rules, today } = await clubScope(tx, session.clinicId);
-    const { member, visitOpened } = await approveRequest(tx, club, input.requestId, { type: "staff", id: session.userId }, rules, today);
-    await audit(tx, { action: "REGISTRATION_APPROVED", targetType: "registration", targetId: input.requestId, memberId: member.id, details: { memberCode: member.memberCode } });
+    const { member, visitOpened } = await approveRequest(tx, club, input.requestId, { type: "staff", id: session.userId }, rules, today, { fullName: input.fullName });
+    await audit(tx, { action: "REGISTRATION_APPROVED", targetType: "registration", targetId: input.requestId, memberId: member.id, details: { memberCode: member.memberCode, nameCorrected: input.fullName ? true : undefined } });
     if (visitOpened) await audit(tx, { action: "CHECK_IN", targetType: "member", targetId: member.id, memberId: member.id, details: { source: "approval" } });
     return { memberId: member.id, memberCode: member.memberCode, visitOpened };
   }),
@@ -113,5 +212,29 @@ export const requestCorrectionAction = clinicAction(
     db(async (tx) => {
       await requestCorrection(tx, input.requestId, { type: "staff", id: session.userId }, input.note);
       await audit(tx, { action: "REGISTRATION_CORRECTION_REQUESTED", targetType: "registration", targetId: input.requestId });
+    }),
+);
+
+// ---------------------------------------------------------------------------
+// Privacy requests (SC-1): the same service as the Admin panel's.
+// ---------------------------------------------------------------------------
+
+export const withdrawConsentAction = clinicAction(
+  { name: "member.withdraw_consent", permission: "members:privacy", schema: z.object({ memberId: idField, purpose: z.enum(CONSENT_PURPOSES) }) },
+  async ({ session, db, audit }, input) =>
+    db(async (tx) => {
+      const result = await withdrawConsent(tx, { memberId: input.memberId, purpose: input.purpose, recordedBy: session.userId });
+      await audit(tx, { action: "CONSENT_WITHDRAWN", targetType: "member", targetId: input.memberId, memberId: input.memberId, severity: "warning", details: { purpose: input.purpose, revokedLinks: result.revokedLinks } });
+      return { revokedLinks: result.revokedLinks };
+    }),
+);
+
+export const anonymiseMemberAction = clinicAction(
+  { name: "member.anonymise", permission: "members:privacy", schema: z.object({ memberId: idField, confirm: z.literal("ERASE", { message: "Type ERASE to confirm" }) }) },
+  async ({ session, db, audit }, input) =>
+    db(async (tx) => {
+      const result = await anonymiseMember(tx, { memberId: input.memberId, actorId: session.userId });
+      await audit(tx, { action: "MEMBER_ANONYMISED", targetType: "member", targetId: input.memberId, memberId: input.memberId, severity: "critical", details: result });
+      return result;
     }),
 );

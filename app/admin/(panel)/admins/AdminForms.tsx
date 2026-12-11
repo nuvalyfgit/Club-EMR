@@ -6,9 +6,10 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Di
 import { ActionForm, CheckboxCard, Field, SubmitButton, TextInput } from "@/components/app/form";
 import { ConfirmAction, OneTimeSecret } from "@/components/app/dialogs";
 import { buttonClass } from "@/components/app/buttons";
-import { createAdminAction, resetAdminPasswordAction, setAdminStatusAction, updateAdminAction } from "@/features/admin/admin.actions";
+import { createAdminAction, resetAdminMfaAction, resetAdminPasswordAction, setAdminStatusAction, updateAdminAction } from "@/features/admin/admin.actions";
+import { ADMIN_PERMISSIONS, ADMIN_PERMISSION_INFO } from "@/lib/access/admin-permissions";
 
-export type AdminValues = { id?: string; name: string; email: string; isOwner: boolean; allClubs: boolean; canViewNutrition: boolean; clubIds: string[] };
+export type AdminValues = { id?: string; name: string; email: string; isOwner: boolean; allClubs: boolean; canViewNutrition: boolean; clubIds: string[]; permissions: string[] };
 type Club = { id: string; name: string };
 
 function AdminFields({ values, clubs }: { values: AdminValues; clubs: Club[] }) {
@@ -28,6 +29,17 @@ function AdminFields({ values, clubs }: { values: AdminValues; clubs: Club[] }) 
         <CheckboxCard name="isOwner" value="true" label="Owner" description="Full access, including admin users, adding clubs and organisation defaults." defaultChecked={values.isOwner} onCheckedChange={setOwner} />
         <CheckboxCard name="canViewNutrition" value="true" label="Can view nutrition details" description="Body measurements and reports of members." defaultChecked={values.canViewNutrition || values.isOwner} disabled={owner} />
       </div>
+      {!owner && (
+        <div className="space-y-2">
+          <p className="text-sm font-medium text-zinc-700 dark:text-zinc-300">What they can change</p>
+          <p className="text-xs text-zinc-500">Every admin can see their clubs. Leave all unticked for a view-only admin (for example an area manager). GST, invoice numbering and large refunds stay with owners.</p>
+          <div className="grid gap-2 sm:grid-cols-2">
+            {ADMIN_PERMISSIONS.map((p) => (
+              <CheckboxCard key={p} name="permissions[]" value={p} label={ADMIN_PERMISSION_INFO[p].label} description={ADMIN_PERMISSION_INFO[p].description} defaultChecked={values.permissions.includes(p)} />
+            ))}
+          </div>
+        </div>
+      )}
       {!owner && (
         <div className="space-y-2">
           <p className="text-sm font-medium text-zinc-700 dark:text-zinc-300">Clubs</p>
@@ -62,7 +74,7 @@ export function AddAdminDialog({ clubs }: { clubs: Club[] }) {
           <OneTimeSecret secret={created.oneTimePassword} label="Their first password; they must change it when they sign in." onDone={() => setOpen(false)} />
         ) : (
           <ActionForm action={createAdminAction} onSuccess={(data) => setCreated(data)}>
-            <AdminFields values={{ name: "", email: "", isOwner: false, allClubs: false, canViewNutrition: false, clubIds: [] }} clubs={clubs} />
+            <AdminFields values={{ name: "", email: "", isOwner: false, allClubs: false, canViewNutrition: false, clubIds: [], permissions: [] }} clubs={clubs} />
             <SubmitButton pendingLabel="Creating...">Create admin</SubmitButton>
           </ActionForm>
         )}
@@ -131,5 +143,20 @@ export function ResetAdminPasswordDialog({ adminId, email }: { adminId: string; 
         )}
       </DialogContent>
     </Dialog>
+  );
+}
+
+export function ResetAdminMfaButton({ adminId, name }: { adminId: string; name: string }) {
+  return (
+    <ConfirmAction
+      action={resetAdminMfaAction}
+      input={{ adminId }}
+      trigger="Reset two-step"
+      title={`Turn off two-step sign-in for ${name}?`}
+      description="For a lost or replaced phone. They are signed out, sign in with their password alone, and should set two-step up again from My account."
+      confirmLabel="Turn it off"
+      successMessage="Two-step sign-in turned off"
+      destructive
+    />
   );
 }

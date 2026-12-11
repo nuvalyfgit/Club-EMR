@@ -4,6 +4,10 @@
 // Events from app/api/live). After a dropped connection it refreshes once on
 // reconnect, so nothing missed in between stays stale. Falls back to a slow
 // poll if the browser has no EventSource.
+//
+// A hidden tab (another tab in front, phone screen off) closes its connection
+// and stops polling, so idle tabs hold no server connection (XC-11). When the
+// tab is shown again it reconnects and refreshes once to catch up.
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
@@ -21,30 +25,57 @@ export function LiveRefresh({ src, fallbackSeconds = 30, showStatus = false }: {
       }, 250);
     };
 
-    if (typeof EventSource === "undefined") {
-      const id = setInterval(() => router.refresh(), fallbackSeconds * 1000);
-      return () => clearInterval(id);
-    }
-
+    let source: EventSource | null = null;
+    let poll: ReturnType<typeof setInterval> | null = null;
     let dropped = false;
-    const source = new EventSource(src);
-    source.onopen = () => {
-      setConnected(true);
-      if (dropped) refresh();
+
+    const start = () => {
+      if (source || poll) return;
+      if (typeof EventSource === "undefined") {
+        poll = setInterval(() => router.refresh(), fallbackSeconds * 1000);
+        return;
+      }
       dropped = false;
+      const es = new EventSource(src);
+      es.onopen = () => {
+        setConnected(true);
+        if (dropped) refresh();
+        dropped = false;
+      };
+      es.onmessage = refresh;
+      es.onerror = () => {
+        dropped = true;
+        setConnected(false);
+      };
+      source = es;
+      poll = setInterval(() => {
+        if (dropped) router.refresh();
+      }, fallbackSeconds * 1000);
     };
-    source.onmessage = refresh;
-    source.onerror = () => {
-      dropped = true;
-      setConnected(false);
+
+    const stop = () => {
+      source?.close();
+      source = null;
+      if (poll) clearInterval(poll);
+      poll = null;
     };
-    const poll = setInterval(() => {
-      if (dropped) router.refresh();
-    }, fallbackSeconds * 1000);
+
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") {
+        stop();
+      } else if (!source && !poll) {
+        start();
+        refresh();
+      }
+    };
+
+    if (document.visibilityState !== "hidden") start();
+    document.addEventListener("visibilitychange", onVisibility);
     return () => {
-      source.close();
-      clearInterval(poll);
+      document.removeEventListener("visibilitychange", onVisibility);
+      stop();
       if (pending.current) clearTimeout(pending.current);
+      pending.current = null;
     };
   }, [src, fallbackSeconds, router]);
 

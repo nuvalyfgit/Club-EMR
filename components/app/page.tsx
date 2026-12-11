@@ -93,7 +93,7 @@ export function Panel({
             {title && <h2 className="text-lg font-semibold text-zinc-900 dark:text-white">{title}</h2>}
             {description && <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">{description}</p>}
           </div>
-          {actions && <div className="flex flex-shrink-0 flex-wrap items-center gap-2">{actions}</div>}
+          {actions && <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto sm:flex-shrink-0">{actions}</div>}
         </header>
       )}
       <div className={cn(flush ? "py-2" : "p-6 lg:p-8", bodyClassName)}>{children}</div>

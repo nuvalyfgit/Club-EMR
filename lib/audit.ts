@@ -1,5 +1,6 @@
 import "server-only";
 
+import { and, eq, gte, isNull } from "drizzle-orm";
 import type { Queryable } from "@/lib/db";
 import { auditEvents, orgAuditEvents, platformAuditEvents } from "@/lib/db/schema";
 import type { RequestMeta } from "@/lib/request";
@@ -41,6 +42,32 @@ export async function recordAudit(tx: Queryable, event: ClinicAuditEvent) {
     ipAddress: event.meta?.ipAddress ?? null,
     userAgent: event.meta?.userAgent?.slice(0, 300) ?? null,
   });
+}
+
+/** One view row per person, record and this many minutes (XC-7): live refreshes and tabs left open do not flood the trail. */
+export const VIEW_AUDIT_MINUTES = 10;
+
+/**
+ * Records a "viewed" event (MEMBER_VIEWED, ASSESSMENT_VIEWED…) unless the
+ * same person already viewed the same record within VIEW_AUDIT_MINUTES.
+ */
+export async function recordViewAudit(tx: Queryable, event: ClinicAuditEvent & { targetId: string }) {
+  const [recent] = await tx
+    .select({ id: auditEvents.id })
+    .from(auditEvents)
+    .where(
+      and(
+        eq(auditEvents.clinicId, event.clinicId),
+        event.actorUserId ? eq(auditEvents.actorUserId, event.actorUserId) : isNull(auditEvents.actorUserId),
+        eq(auditEvents.action, event.action),
+        eq(auditEvents.targetId, event.targetId),
+        gte(auditEvents.createdAt, new Date(Date.now() - VIEW_AUDIT_MINUTES * 60_000)),
+      ),
+    )
+    .limit(1);
+  if (recent) return false;
+  await recordAudit(tx, event);
+  return true;
 }
 
 export type OrgAuditEvent = {

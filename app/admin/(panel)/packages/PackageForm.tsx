@@ -9,8 +9,21 @@ import { buttonClass } from "@/components/app/buttons";
 import { inputClass } from "@/components/app/styles";
 import { cn } from "@/lib/utils";
 import { savePackageAction } from "@/features/admin/org-admin.actions";
+import { useUnsavedChangesWarning } from "@/components/admin/unsaved-changes";
 
-export type PackageClubState = { clubId: string; clubName: string; offered: boolean; price: string; isActive: boolean };
+export type PackageClubState = {
+  clubId: string;
+  clubName: string;
+  offered: boolean;
+  price: string;
+  isActive: boolean;
+  currency?: string;
+  /** "incl. GST", "+ GST" or "" by the club's tax rules. */
+  gst?: string;
+  /** In the club picker's selection (others are listed because they sell this package). */
+  selected?: boolean;
+};
+export type PriceChange = { club: string; at: string; price: string; previousPrice: string | null; by: string | null };
 export type PackageValues = {
   templateKey?: string;
   name: string;
@@ -21,6 +34,7 @@ export type PackageValues = {
   assessmentsIncluded: number;
   sortOrder: number;
   clubs: PackageClubState[];
+  history?: PriceChange[];
 };
 
 function NumberBox({ label, value, onChange, min, max, suffix, error }: { label: string; value: number; onChange: (n: number) => void; min: number; max: number; suffix?: string; error?: string }) {
@@ -44,7 +58,10 @@ export function PackageDialog({ initial, currency }: { initial: PackageValues; c
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [, startTransition] = useTransition();
+  const [otherClubs, setOtherClubs] = useState<"apply" | "keep" | null>(null);
   const editing = Boolean(initial.templateKey);
+  const dirty = open && JSON.stringify(v) !== JSON.stringify(initial);
+  useUnsavedChangesWarning(dirty);
   const set = <K extends keyof PackageValues>(key: K, value: PackageValues[K]) => setV((s) => ({ ...s, [key]: value }));
   const setClub = (clubId: string, patch: Partial<PackageClubState>) => setV((s) => ({ ...s, clubs: s.clubs.map((c) => (c.clubId === clubId ? { ...c, ...patch } : c)) }));
   const applyPriceToAll = () => {
@@ -57,7 +74,9 @@ export function PackageDialog({ initial, currency }: { initial: PackageValues; c
     setPending(true);
     setError(null);
     setFieldErrors({});
-    const result = await savePackageAction({ ...v, clubs: v.clubs.map(({ clubId, offered, price, isActive }) => ({ clubId, offered, price, isActive })) });
+    const { history: _history, ...values } = v;
+    void _history;
+    const result = await savePackageAction({ ...values, clubs: v.clubs.map(({ clubId, offered, price, isActive }) => ({ clubId, offered, price, isActive })), otherClubs: otherClubs ?? undefined });
     setPending(false);
     if (!result.ok) {
       setError(result.error);
@@ -70,7 +89,14 @@ export function PackageDialog({ initial, currency }: { initial: PackageValues; c
   }
 
   return (
-    <Dialog open={open} onOpenChange={(next) => { if (next) { setV(initial); setError(null); setFieldErrors({}); } setOpen(next); }}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next && dirty && !window.confirm("Close without saving your changes?")) return;
+        if (next) { setV(initial); setError(null); setFieldErrors({}); setOtherClubs(null); }
+        setOpen(next);
+      }}
+    >
       <DialogTrigger asChild>
         {editing ? (
           <button type="button" className={buttonClass("ghost", "sm")} aria-label={`Edit ${initial.name}`}><Pencil className="h-4 w-4" /></button>
@@ -110,7 +136,7 @@ export function PackageDialog({ initial, currency }: { initial: PackageValues; c
 
             <div className="space-y-2">
               <div className="flex items-center justify-between">
-                <p className="text-sm font-medium text-zinc-700 dark:text-zinc-300">Clubs and prices ({currency})</p>
+                <p className="text-sm font-medium text-zinc-700 dark:text-zinc-300">Clubs and prices</p>
                 {v.clubs.length > 1 && (
                   <button type="button" onClick={applyPriceToAll} className="text-xs font-medium text-(--accent-text) hover:underline">Use the first price for all</button>
                 )}
@@ -121,7 +147,9 @@ export function PackageDialog({ initial, currency }: { initial: PackageValues; c
                     <label className="flex min-w-40 flex-1 items-center gap-2 text-sm">
                       <input type="checkbox" checked={c.offered} onChange={(e) => setClub(c.clubId, { offered: e.target.checked })} className="h-4 w-4 accent-(--accent-solid)" />
                       <span className="font-medium">{c.clubName}</span>
+                      {c.selected === false && <span className="text-xs text-zinc-500">(not in your club selection)</span>}
                     </label>
+                    <span className="text-xs text-zinc-500">{c.currency ?? currency}</span>
                     <input
                       aria-label={`Price at ${c.clubName}`}
                       inputMode="decimal"
@@ -131,6 +159,7 @@ export function PackageDialog({ initial, currency }: { initial: PackageValues; c
                       placeholder="Price"
                       className={cn(inputClass, "h-10 w-32", fieldErrors[`price.${c.clubId}`] && "border-red-400")}
                     />
+                    {c.gst && <span className="text-xs text-zinc-500">{c.gst}</span>}
                     <label className="flex items-center gap-2 text-sm text-zinc-600 dark:text-zinc-400">
                       <input type="checkbox" checked={c.isActive} disabled={!c.offered} onChange={(e) => setClub(c.clubId, { isActive: e.target.checked })} className="h-4 w-4 accent-(--accent-solid)" />
                       On sale
@@ -138,8 +167,33 @@ export function PackageDialog({ initial, currency }: { initial: PackageValues; c
                   </div>
                 ))}
               </div>
-              <p className="text-xs text-zinc-500">Unticking a club stops sales there. Members who bought it keep their visits.</p>
+              <p className="text-xs text-zinc-500">Unticking a club stops sales there. Members who bought it keep their visits. A new price applies from the next sale.</p>
             </div>
+            {(fieldErrors.otherClubs || otherClubs) && (
+              <fieldset className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-4 dark:border-amber-900 dark:bg-amber-950/40">
+                <legend className="px-1 text-sm font-medium text-amber-900 dark:text-amber-200">Other clubs selling this package</legend>
+                {(["apply", "keep"] as const).map((o) => (
+                  <label key={o} className="flex items-start gap-2 text-sm">
+                    <input type="radio" name="otherClubs" checked={otherClubs === o} onChange={() => setOtherClubs(o)} className="mt-0.5 h-4 w-4 accent-(--accent-solid)" />
+                    {o === "apply" ? "Apply the name, visits and validity there too (their prices stay)" : "Change only the clubs listed above"}
+                  </label>
+                ))}
+              </fieldset>
+            )}
+            {editing && (initial.history?.length ?? 0) > 0 && (
+              <details className="rounded-xl border border-zinc-200 px-4 py-3 text-sm dark:border-zinc-800">
+                <summary className="cursor-pointer font-medium text-zinc-700 dark:text-zinc-300">Price history</summary>
+                <ul className="mt-2 space-y-1 text-zinc-600 dark:text-zinc-400">
+                  {initial.history!.map((h, i) => (
+                    <li key={i}>
+                      {h.at} · {h.club}: {h.previousPrice ? <>{h.previousPrice} → </> : "added at "}
+                      <span className="font-medium text-zinc-900 dark:text-zinc-100">{h.price}</span>
+                      {h.by && <span className="text-zinc-400"> · {h.by}</span>}
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
           </fieldset>
           <button type="submit" disabled={pending} className={buttonClass("primary", "md")}>
             {pending && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}

@@ -3,10 +3,11 @@ import { notFound } from "next/navigation";
 import { Apple, FileDown } from "lucide-react";
 import { buttonClass } from "@/components/app/buttons";
 import { ConfirmAction } from "@/components/app/dialogs";
+import { ReasonDialog } from "@/components/app/reason-dialog";
 import { DetailList, PageHeader, PageShell, Panel } from "@/components/app/page";
 import { ReportTable, ReportTrends } from "@/components/app/nutrition-report";
 import { StatusBadge } from "@/components/app/status-badge";
-import { recordAudit } from "@/lib/audit";
+import { recordViewAudit } from "@/lib/audit";
 import { emailEnabled } from "@/lib/email/config";
 import { can, requireClinic } from "@/lib/auth/clinic-session";
 import { formatDate, formatDateTime, formatRelative } from "@/lib/format";
@@ -15,7 +16,7 @@ import { getMember } from "@/features/members/members.service";
 import { getAssessment, listShares, memberAssessments } from "@/features/nutrition/nutrition.service";
 import { buildReport } from "@/features/nutrition/report-data";
 import { withClub } from "@/features/club/page-data";
-import { revokeShareAction } from "@/features/club/nutrition.actions";
+import { revokeShareAction, voidAssessmentAction } from "@/features/club/nutrition.actions";
 import { CorrectionDialog, ShareLink } from "./AssessmentTools";
 
 export const metadata = { title: "Assessment" };
@@ -31,8 +32,10 @@ export default async function AssessmentPage({ params }: { params: Promise<{ id:
     if (!found) return null;
     const member = await getMember(tx, found.assessment.memberId);
     if (!member) return null;
-    await recordAudit(tx, { clinicId: ctx.clinicId, actorUserId: ctx.userId, action: "ASSESSMENT_VIEWED", targetType: "assessment", targetId: id, memberId: member.id, meta });
-    return { club, rules, found, member, history: await memberAssessments(tx, member.id), shares: can(ctx, "nutrition:share") ? await listShares(tx, id) : [] };
+    await recordViewAudit(tx, { clinicId: ctx.clinicId, actorUserId: ctx.userId, action: "ASSESSMENT_VIEWED", targetType: "assessment", targetId: id, memberId: member.id, meta });
+    // A void assessment still opens here, read-only, judged among all of the member's assessments.
+    const history = await memberAssessments(tx, member.id, { includeVoided: Boolean(found.assessment.voidedAt) });
+    return { club, rules, found, member, history, shares: can(ctx, "nutrition:share") && !found.assessment.voidedAt ? await listShares(tx, id) : [] };
   });
   if (!data) notFound();
   const report = buildReport(data.history, id);
@@ -40,6 +43,8 @@ export default async function AssessmentPage({ params }: { params: Promise<{ id:
   const a = data.found.assessment;
   const tz = data.club.timezone;
   const now = new Date();
+  const isVoid = Boolean(a.voidedAt);
+  const canWrite = can(ctx, "nutrition:write") && !isVoid;
 
   return (
     <PageShell width="default">
@@ -55,6 +60,7 @@ export default async function AssessmentPage({ params }: { params: Promise<{ id:
           <span className="flex flex-wrap items-center gap-2">
             {report.isBaseline ? <StatusBadge tone="accent">Baseline</StatusBadge> : <StatusBadge>{`${report.number} of ${report.total}`}</StatusBadge>}
             {a.version > 1 && <StatusBadge tone="warning">Corrected</StatusBadge>}
+            {isVoid && <StatusBadge tone="danger">Void</StatusBadge>}
             <span className="text-sm">
               {a.ageYears} yrs · {a.sex}
               {a.deviceModel ? ` · ${a.deviceModel}` : ""}
@@ -63,10 +69,27 @@ export default async function AssessmentPage({ params }: { params: Promise<{ id:
         }
         actions={
           <>
-            <a href={`/api/club/assessments/${a.id}/pdf`} target="_blank" rel="noopener" className={buttonClass("secondary", "md")}>
-              <FileDown className="h-4 w-4" /> Report PDF
-            </a>
-            {can(ctx, "nutrition:write") && (
+            {!isVoid && (
+              <a href={`/api/club/assessments/${a.id}/pdf`} target="_blank" rel="noopener" className={buttonClass("secondary", "md")}>
+                <FileDown className="h-4 w-4" aria-hidden /> Report PDF
+              </a>
+            )}
+            {canWrite && (
+              <ReasonDialog
+                action={voidAssessmentAction}
+                hidden={{ assessmentId: a.id }}
+                trigger="Void"
+                variant="ghost"
+                size="md"
+                title="Void this assessment?"
+                description="For an assessment recorded for the wrong member or on the wrong date. It stays on record, leaves reports and progress, gives back an included assessment it used, and its share links stop working."
+                placeholder="Recorded for the wrong member"
+                submitLabel="Void assessment"
+                successMessage="Assessment voided"
+                destructive
+              />
+            )}
+            {canWrite && (
               <CorrectionDialog
                 assessmentId={a.id}
                 initial={{
@@ -90,6 +113,13 @@ export default async function AssessmentPage({ params }: { params: Promise<{ id:
           </>
         }
       />
+
+      {isVoid && (
+        <div role="status" className="rounded-2xl border border-red-200 bg-red-50 px-5 py-4 text-sm text-red-800 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-300">
+          Void since {formatDateTime(a.voidedAt!, tz)}
+          {a.voidReason ? `: ${a.voidReason}` : ""}. It is kept on record only and is left out of reports and progress.
+        </div>
+      )}
 
       <div className="grid gap-4 sm:grid-cols-3">
         {[
@@ -126,7 +156,7 @@ export default async function AssessmentPage({ params }: { params: Promise<{ id:
         </Panel>
       )}
 
-      {can(ctx, "nutrition:share") && (
+      {can(ctx, "nutrition:share") && !isVoid && (
         <Panel
           title="Share with the member"
           description={`A secure link valid for ${data.rules["sharing.linkDays"]} days${data.rules["sharing.verify"] === "last4" ? ", opened with the last 4 digits of the member's mobile" : ""}.`}

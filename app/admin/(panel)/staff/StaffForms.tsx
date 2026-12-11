@@ -1,15 +1,19 @@
 "use client";
 
-import { useState } from "react";
-import { Check, Copy, KeyRound, Pencil, UserPlus } from "lucide-react";
+import { useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
+import { Check, Copy, KeyRound, Loader2, Pencil, UserPlus } from "lucide-react";
 import { toast } from "sonner";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { ActionForm, CheckboxCard, Field, SubmitButton, TextInput } from "@/components/app/form";
 import { ConfirmAction, OneTimeSecret } from "@/components/app/dialogs";
 import { buttonClass } from "@/components/app/buttons";
+import { ActionMenu, type MenuEntry } from "@/components/app/action-menu";
+import type { ActionResult } from "@/lib/action-result";
 import { createStaffAction, reissueStaffPasswordAction, resetStaffMfaAction, setStaffStatusAction, updateStaffAction } from "@/features/admin/org-admin.actions";
 
-export type RoleOption = { key: string; name: string; description: string | null };
+/** `seats`: "2 of 2" when the role has a limit; `full`: no place left for one more person. */
+export type RoleOption = { key: string; name: string; description: string | null; seats?: string; full?: boolean };
 export type StaffValues = { id?: string; firstName: string; lastName: string; email: string; phone: string; title: string; roles: string[] };
 type ClubOption = { id: string; name: string; code: string };
 
@@ -38,9 +42,13 @@ function StaffFields({ values, roles }: { values: StaffValues; roles: RoleOption
           Roles <span className="text-red-500">*</span>
         </p>
         <div className="grid gap-2 sm:grid-cols-3">
-          {roles.map((role) => (
-            <CheckboxCard key={role.key} name="roleKeys[]" value={role.key} label={role.name} description={role.description ?? undefined} defaultChecked={values.roles.includes(role.key)} />
-          ))}
+          {roles.map((role) => {
+            const held = values.roles.includes(role.key);
+            // AD-7: a full role is greyed out for anyone not already holding it.
+            const blocked = Boolean(role.full) && !held;
+            const description = [role.seats ? `${role.seats} places used${blocked ? " – full" : ""}` : null, role.description].filter(Boolean).join(". ");
+            return <CheckboxCard key={role.key} name="roleKeys[]" value={role.key} label={role.name} description={description || undefined} defaultChecked={held} disabled={blocked} />;
+          })}
         </div>
       </div>
     </>
@@ -236,4 +244,95 @@ export function ReissuePasswordDialog({ clubId, userId, email }: { clubId: strin
       </DialogContent>
     </Dialog>
   );
+}
+
+/** A yes/no step inside the row menu's dialog. */
+function ConfirmStep<R>({ text, confirmLabel, danger, run, success, close }: { text: string; confirmLabel: string; danger?: boolean; run: () => Promise<ActionResult<R>>; success: string; close: () => void }) {
+  const router = useRouter();
+  const [pending, setPending] = useState(false);
+  const [, startTransition] = useTransition();
+  async function go() {
+    setPending(true);
+    const result = await run();
+    setPending(false);
+    if (!result.ok) {
+      toast.error(result.error);
+      return;
+    }
+    toast.success(success);
+    close();
+    startTransition(() => router.refresh());
+  }
+  return (
+    <div className="space-y-4">
+      <p className="text-sm text-zinc-600 dark:text-zinc-400">{text}</p>
+      <div className="flex justify-end gap-2">
+        <button type="button" onClick={close} disabled={pending} className={buttonClass("ghost", "md")}>Cancel</button>
+        <button type="button" onClick={go} disabled={pending} className={buttonClass(danger ? "danger" : "primary", "md")}>
+          {pending && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}
+          {confirmLabel}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function ReissueStep({ clubId, userId, close }: { clubId: string; userId: string; close: () => void }) {
+  const [secret, setSecret] = useState<string | null>(null);
+  return secret ? (
+    <OneTimeSecret secret={secret} label="Hand it over in person or through a trusted channel." onDone={close} />
+  ) : (
+    <ActionForm action={reissueStaffPasswordAction} onSuccess={(data) => setSecret(data.oneTimePassword)}>
+      <input type="hidden" name="clubId" value={clubId} />
+      <input type="hidden" name="userId" value={userId} />
+      <SubmitButton pendingLabel="Issuing...">Issue new password</SubmitButton>
+    </ActionForm>
+  );
+}
+
+/** BP-14: the rarer and riskier staff actions, one ⋯ menu per row. */
+export function StaffRowMenu({ clubId, userId, name, email, active, mfaEnabled }: { clubId: string; userId: string; name: string; email: string; active: boolean; mfaEnabled: boolean }) {
+  const entries: MenuEntry[] = [
+    {
+      key: "password",
+      label: "Issue a new password",
+      title: `New password for ${email}`,
+      description: "Their current password and every open session stop working immediately.",
+      render: (close) => <ReissueStep clubId={clubId} userId={userId} close={close} />,
+    },
+    {
+      key: "mfa",
+      label: "Reset two-step sign-in",
+      unavailable: mfaEnabled ? undefined : "Two-step sign-in is not on",
+      danger: true,
+      render: (close) => (
+        <ConfirmStep
+          text={`Use this when ${name} has lost their phone. Their sessions end, and they set it up again at their next sign-in.`}
+          confirmLabel="Reset"
+          danger
+          run={() => resetStaffMfaAction({ clubId, userId })}
+          success="Two-step sign-in reset"
+          close={close}
+        />
+      ),
+    },
+    {
+      key: "status",
+      label: active ? "Disable account" : "Enable account",
+      title: active ? `Disable ${name}?` : `Enable ${name}?`,
+      danger: active,
+      separated: true,
+      render: (close) => (
+        <ConfirmStep
+          text={active ? "They are signed out at once and cannot sign in until enabled again. Their past work stays." : "They can sign in again with their current password."}
+          confirmLabel={active ? "Disable" : "Enable"}
+          danger={active}
+          run={() => setStaffStatusAction({ clubId, userId, status: active ? "disabled" : "active" })}
+          success={active ? "Account disabled" : "Account enabled"}
+          close={close}
+        />
+      ),
+    },
+  ];
+  return <ActionMenu entries={entries} icon="dots" variant="ghost" size="sm" label={`More for ${name}`} />;
 }

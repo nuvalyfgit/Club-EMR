@@ -16,7 +16,11 @@ export default async function OperatorTwoStepPage() {
       accent="platform"
       badge="Super Admin"
       heading={<>A code from your phone, as well as your password.</>}
-      subheading="Optional, and strongly recommended: operator accounts can suspend every club on the platform. Once on, this computer asks for the code once a day."
+      subheading={
+        OPERATOR_TWO_STEP_REQUIRED
+          ? "Required for every Super Admin account: operator accounts can suspend every club on the platform. Once on, this computer asks for the code once a day."
+          : "Optional, and strongly recommended: operator accounts can suspend every club on the platform. Once on, this computer asks for the code once a day."
+      }
       title="Two-step sign-in"
       description={`Signed in as ${operator.email}`}
     >

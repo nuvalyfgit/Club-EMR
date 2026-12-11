@@ -27,8 +27,18 @@ export const MFA_OFF: MfaUpdate = { mfaSecret: null, mfaPendingSecret: null, mfa
  */
 export const TWO_STEP_REQUIRED_ROLES: readonly string[] = [];
 
-/** Whether console operators must use two-step sign-in. Optional, as for clinic staff. */
-export const OPERATOR_TWO_STEP_REQUIRED = false;
+/**
+ * Whether console operators must use two-step sign-in. Required by default:
+ * an operator can suspend every club on the platform. An operator who has not
+ * set it up yet signs in with the password and is sent straight to the setup
+ * page (requireOperator / platformAction), so nobody is locked out.
+ * OPERATOR_TWO_STEP_REQUIRED=false on the server makes it optional again.
+ */
+export const OPERATOR_TWO_STEP_REQUIRED = operatorTwoStepRequired(process.env.OPERATOR_TWO_STEP_REQUIRED);
+
+export function operatorTwoStepRequired(value: string | undefined): boolean {
+  return value?.trim().toLowerCase() !== "false";
+}
 
 export function clinicMfaRequired(roleKeys: readonly string[]): boolean {
   return roleKeys.some((role) => TWO_STEP_REQUIRED_ROLES.includes(role));

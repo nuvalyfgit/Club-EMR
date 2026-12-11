@@ -8,8 +8,10 @@ import "server-only";
 // Next.js documents that proxy-level checks do not cover Server Functions,
 // so this is the authoritative check.
 import type { z } from "zod";
+import { eq } from "drizzle-orm";
 import { fail, formDataToObject, fromZodError, ok, type ActionResult } from "@/lib/action-result";
-import { errorToResult } from "@/lib/errors";
+import { AppError, errorToResult } from "@/lib/errors";
+import { organizations } from "@/lib/db/schema";
 import { withClinic, withOrg, withPlatform, type Tx } from "@/lib/db";
 import { recordAudit, recordOrgAudit, recordPlatformAudit, type ClinicAuditEvent, type OrgAuditEvent, type PlatformAuditEvent } from "@/lib/audit";
 import { getAdminSession, type AdminContext } from "@/lib/auth/admin-session";
@@ -24,6 +26,21 @@ type RawInput = FormData | Record<string, unknown> | undefined;
 function parseInput<S extends z.ZodType>(schema: S, raw: RawInput) {
   const value = raw instanceof FormData ? formDataToObject(raw) : (raw ?? {});
   return schema.safeParse(value);
+}
+
+/** Shown when NuvaLyf has put the organisation in read-only mode (before a suspension). */
+export const READ_ONLY_MESSAGE =
+  "Your organisation's account is read-only: you can view and export, but not change anything. Ask your organisation's owner to contact NuvaLyf.";
+
+/**
+ * Refuses a change while the organisation is read-only. Runs inside the
+ * action's own transaction scope, after input validation. Signing in, changing
+ * a password and two-step setup stay open (they use allowPending*), as does
+ * any action marked allowReadOnly.
+ */
+async function assertWritable(tx: Tx, organizationId: string) {
+  const [org] = await tx.select({ readOnly: organizations.readOnly }).from(organizations).where(eq(organizations.id, organizationId)).limit(1);
+  if (org?.readOnly) throw new AppError(READ_ONLY_MESSAGE);
 }
 
 // ---------------------------------------------------------------------------
@@ -51,6 +68,8 @@ type ClinicActionConfig<S extends z.ZodType> = {
   allowPendingMfa?: boolean;
   /** Confirming the email address must work while it is pending. */
   allowPendingEmail?: boolean;
+  /** Still allowed while NuvaLyf has made the organisation read-only (reads, exports). */
+  allowReadOnly?: boolean;
 };
 
 export type ActionMeta = {
@@ -93,8 +112,10 @@ export function clinicAction<S extends z.ZodType, R>(
 
     const meta = await getRequestMeta();
     const scope = { clinicId: session.clinicId, userId: session.userId };
+    const checkWritable = !config.allowReadOnly && !config.allowPendingPasswordChange && !config.allowPendingMfa && !config.allowPendingEmail;
 
     try {
+      if (checkWritable) await withClinic(scope, (tx) => assertWritable(tx, session.organizationId));
       const data = await handler(
         {
           session,
@@ -141,6 +162,8 @@ type AdminActionConfig<S extends z.ZodType> = {
   module?: ModuleKey;
   schema: S;
   allowPendingPasswordChange?: boolean;
+  /** Still allowed while NuvaLyf has made the organisation read-only (reads, exports, own account). */
+  allowReadOnly?: boolean;
 };
 
 export function adminAction<S extends z.ZodType, R>(
@@ -171,6 +194,7 @@ export function adminAction<S extends z.ZodType, R>(
     if (!parsed.success) return fromZodError(parsed.error);
 
     try {
+      if (!config.allowReadOnly && !config.allowPendingPasswordChange) await withOrg(scope, (tx) => assertWritable(tx, admin.organizationId));
       const data = await handler(
         {
           admin,

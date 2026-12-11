@@ -17,11 +17,11 @@ export default async function QrSheetPage({ searchParams }: { searchParams: Prom
   if (ctx.mustChangePassword) redirect("/admin/account");
   const params = await searchParams;
   const clubs = await selectedClubs(ctx, params.clubs);
-  const rows = await forEachClub(ctx, clubs, async (_tx, scope) => scope.club);
+  const rows = await forEachClub(ctx, clubs, async (_tx, scope) => ({ ...scope.club, codeRequired: scope.rules["checkin.requireCode"] }));
   const posters = await Promise.all(
     rows.map(async ({ club, data }) => {
       const url = await appUrl(`/m/${data.qrToken}`);
-      return { id: club.id, name: data.displayName, city: data.city, url, qr: await qrDataUrl(url, 1024) };
+      return { id: club.id, name: data.displayName, city: data.city, codeRequired: data.codeRequired, url, qr: await qrDataUrl(url, 1024) };
     }),
   );
 
@@ -46,9 +46,16 @@ export default async function QrSheetPage({ searchParams }: { searchParams: Prom
             </div>
             {/* eslint-disable-next-line @next/next/no-img-element -- a data: URL drawn on the server */}
             <img src={p.qr} alt={`QR code for ${p.name}`} className="w-[120mm] rounded-2xl border border-zinc-200 p-3" />
-            <div className="space-y-2">
+            <div className="space-y-4">
               <p className="text-3xl font-semibold text-zinc-900">Scan to check in</p>
-              <p className="text-lg text-zinc-600">New here? Scan to register. Members: check in when you arrive, check out when you leave.</p>
+              {/* XC-10: the steps, in the words of the member page. */}
+              <ol className="mx-auto max-w-[150mm] space-y-2 text-left text-lg text-zinc-700">
+                <li><span className="font-semibold">1.</span> Open your phone camera and point it at the code.</li>
+                <li><span className="font-semibold">2.</span> Enter your mobile number.</li>
+                {p.codeRequired && <li><span className="font-semibold">3.</span> Type the check-in code shown at reception.</li>}
+                <li><span className="font-semibold">{p.codeRequired ? 4 : 3}.</span> When you leave, scan again and tap Check out.</li>
+              </ol>
+              <p className="text-base text-zinc-500">New here? Scan and fill in a few details: reception will confirm you.</p>
             </div>
             <p className="break-all font-mono text-xs text-zinc-400">{p.url}</p>
           </section>

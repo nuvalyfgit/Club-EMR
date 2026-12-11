@@ -41,3 +41,8 @@ export async function updateClubIdentity(tx: Tx, clinicId: string, input: ClubId
     })
     .where(eq(clinicSettings.clinicId, clinicId));
 }
+
+/** Club logo (a checked data: URL, see features/settings/logo.ts), or null to remove it. */
+export async function updateClubLogo(tx: Tx, clinicId: string, dataUrl: string | null, actorId: string) {
+  await tx.update(clinicSettings).set({ logoDataUrl: dataUrl, updatedBy: actorId, updatedAt: new Date() }).where(eq(clinicSettings.clinicId, clinicId));
+}

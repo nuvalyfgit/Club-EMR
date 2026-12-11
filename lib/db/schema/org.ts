@@ -23,6 +23,8 @@ export const admins = orgSchema.table(
     allClubs: boolean("all_clubs").notNull().default(true),
     /** Detailed nutrition measurements need an explicit grant (spec page 9). */
     canViewNutrition: boolean("can_view_nutrition").notNull().default(false),
+    /** What a non-owner admin may change (lib/access/admin-permissions.ts). Owners may do everything. */
+    permissions: jsonb("permissions").$type<string[]>().notNull().default([]),
     mustChangePassword: boolean("must_change_password").notNull().default(true),
     sessionVersion: integer("session_version").notNull().default(1),
     lastLoginAt: timestamp("last_login_at", { withTimezone: true }),

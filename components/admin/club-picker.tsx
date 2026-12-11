@@ -2,15 +2,24 @@
 
 // Header control: which clubs the Admin panel shows. Saved for the next visit.
 import { useEffect, useRef, useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import { Building2, Check, ChevronDown } from "lucide-react";
 import { buttonClass } from "@/components/app/buttons";
 import { cn } from "@/lib/utils";
 import { setClubSelectionAction } from "@/features/admin/admin.actions";
 
-export function ClubPicker({ clubs, selected }: { clubs: { id: string; name: string; status: string }[]; selected: string[] }) {
+/** Pages that ignore the club selection: the picker hides there (BP-12). */
+const UNSCOPED = ["/admin/clubs", "/admin/admins", "/admin/account"];
+
+export function ClubPicker({ clubs, selected: saved }: { clubs: { id: string; name: string; status: string }[]; selected: string[] }) {
   const router = useRouter();
+  const pathname = usePathname();
+  const search = useSearchParams();
+  // A ?clubs= link wins over the saved choice, as it does for the page itself.
+  const fromUrl = search.get("clubs");
+  const urlIds = fromUrl && fromUrl !== "all" ? fromUrl.split(",").filter((id) => clubs.some((c) => c.id === id)) : [];
+  const selected = urlIds.length > 0 ? urlIds : saved;
   const [open, setOpen] = useState(false);
   const [picked, setPicked] = useState<Set<string>>(new Set(selected));
   const [pending, start] = useTransition();
@@ -27,6 +36,9 @@ export function ClubPicker({ clubs, selected }: { clubs: { id: string; name: str
       document.removeEventListener("keydown", esc);
     };
   }, [open]);
+
+  const hidden = UNSCOPED.some((p) => pathname === p || pathname.startsWith(`${p}/`)) || (pathname === "/admin/settings" && search.get("scope") !== "clubs" && search.get("scope") !== "history");
+  if (hidden) return null;
 
   if (clubs.length <= 1) {
     return clubs[0] ? (
@@ -56,7 +68,15 @@ export function ClubPicker({ clubs, selected }: { clubs: { id: string; name: str
         return;
       }
       setOpen(false);
-      router.refresh();
+      // Drop a ?clubs= in the address so the new choice shows.
+      if (fromUrl) {
+        const next = new URLSearchParams(search.toString());
+        next.delete("clubs");
+        const qs = next.toString();
+        router.replace(qs ? `${pathname}?${qs}` : pathname);
+      } else {
+        router.refresh();
+      }
     });
 
   return (

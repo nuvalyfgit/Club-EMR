@@ -4,13 +4,16 @@ export const DEFAULT_LOCALE = process.env.APP_LOCALE || "en-IN";
 /** Timezone for the operations console (platform staff are not tied to a clinic). */
 export const PLATFORM_TIMEZONE = process.env.PLATFORM_TIMEZONE || "Asia/Kolkata";
 
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+
 export function formatDate(value: Date | string | null | undefined, timeZone: string): string {
   if (!value) return "—";
   return new Date(value).toLocaleDateString(DEFAULT_LOCALE, {
     day: "numeric",
     month: "short",
     year: "numeric",
-    timeZone,
+    // A calendar date ("2026-12-10") has no time zone: shown as written, never a day earlier.
+    timeZone: typeof value === "string" && DATE_ONLY.test(value) ? "UTC" : timeZone,
   });
 }
 

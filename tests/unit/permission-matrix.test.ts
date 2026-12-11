@@ -86,6 +86,9 @@ const PUBLIC_ACTIONS = new Set([
   "adminSignOutAction",
   // Checks the admin session itself; stores only a cookie of the admin's own clubs.
   "setClubSelectionAction",
+  // Admin "Forgot password": before sign-in; rate-limited, single-use hashed tokens (admin-password-reset.service.ts).
+  "requestAdminPasswordResetAction",
+  "completeAdminPasswordResetAction",
 ]);
 
 /** Member pages: no accounts. Each checks the club QR token, rate limits and the member cookie itself. */

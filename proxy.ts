@@ -42,7 +42,12 @@ export function proxy(req: NextRequest) {
   if (pathname === "/platform/login" || pathname === "/login" || pathname === "/admin/login") {
     return allow(req);
   }
-  if (pathname.startsWith("/m/") || pathname.startsWith("/r/")) {
+  // Admin "Forgot password": opened before sign-in; the reset link carries its own single-use token.
+  if (pathname === "/admin/forgot-password" || pathname.startsWith("/admin/reset-password/")) {
+    return allow(req);
+  }
+  // The reception display link (UI-15) carries its own key.
+  if (pathname.startsWith("/m/") || pathname.startsWith("/r/") || pathname.startsWith("/display/")) {
     return allow(req);
   }
 
@@ -69,7 +74,8 @@ export function proxy(req: NextRequest) {
 export const config = {
   matcher: [
     {
-      source: "/((?!api|_next/static|_next/image|favicon.ico).*)",
+      // Public files (tab icons, logos) load for signed-out members and report viewers too.
+      source: "/((?!api|_next/static|_next/image|favicon.ico|icon.png|apple-icon.png|brand/|nuva-lyf-logo).*)",
       // Link prefetches render no HTML of their own.
       missing: [
         { type: "header", key: "next-router-prefetch" },

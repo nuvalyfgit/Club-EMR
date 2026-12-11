@@ -3,7 +3,7 @@ import "server-only";
 import { cache } from "react";
 import { eq } from "drizzle-orm";
 import { forbidden, redirect } from "next/navigation";
-import { platformAuth } from "@/lib/auth/platform-auth";
+import { PLATFORM_SESSION_SECONDS, platformAuth } from "@/lib/auth/platform-auth";
 import { withPlatform } from "@/lib/db";
 import { operators } from "@/lib/db/schema";
 import { OPERATOR_TWO_STEP_REQUIRED } from "@/features/auth/mfa";
@@ -22,6 +22,8 @@ export type OperatorContext = {
   mustEnrollMfa: boolean;
   /** Email sending is on and this address has not been confirmed with a code yet. */
   mustVerifyEmail: boolean;
+  /** When the hard one-hour session ends (ms since epoch); null if unknown. */
+  sessionEndsAt?: number | null;
 };
 
 type OperatorSessionState = { status: "ok"; ctx: OperatorContext } | { status: "signed_out" | "disabled" | "expired" };
@@ -52,6 +54,7 @@ export const getOperatorSession = cache(async (): Promise<OperatorSessionState> 
       mfaEnabled: Boolean(operator.mfaEnabledAt),
       mustEnrollMfa: OPERATOR_TWO_STEP_REQUIRED && !operator.mfaEnabledAt,
       mustVerifyEmail: emailEnabled() && !operator.emailVerifiedAt,
+      sessionEndsAt: typeof session.loginAt === "number" ? session.loginAt + PLATFORM_SESSION_SECONDS * 1000 : null,
     },
   };
 });

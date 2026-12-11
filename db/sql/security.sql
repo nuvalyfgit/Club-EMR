@@ -91,14 +91,29 @@ CREATE OR REPLACE FUNCTION app.registration_club(p_token_hash text)
   LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog
   AS $$ SELECT r.clinic_id FROM app.registration_requests r WHERE r.access_token_hash = p_token_hash LIMIT 1 $$;
 
-REVOKE ALL ON FUNCTION org.find_admin_for_login(text), app.club_by_qr(text), app.report_share_club(text), app.registration_club(text) FROM PUBLIC;
+-- MB-10: a member of another club in the same organisation scanned this
+-- club's QR code. Returns only that club's name (never the member), so the
+-- page can say "you're a member of Indiranagar" instead of making a duplicate.
+CREATE OR REPLACE FUNCTION app.member_club_in_org(p_org uuid, p_this_club uuid, p_mobile text)
+  RETURNS text
+  LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog
+  AS $$
+    SELECT c.name::text
+    FROM app.members m JOIN platform.clinics c ON c.id = m.clinic_id
+    WHERE c.organization_id = p_org AND m.clinic_id <> p_this_club AND m.mobile = p_mobile
+      AND m.status = 'active' AND c.status = 'active'
+    ORDER BY m.created_at DESC
+    LIMIT 1
+  $$;
+
+REVOKE ALL ON FUNCTION org.find_admin_for_login(text), app.club_by_qr(text), app.report_share_club(text), app.registration_club(text), app.member_club_in_org(uuid, uuid, text) FROM PUBLIC;
 
 GRANT USAGE ON SCHEMA app TO medflow_app, medflow_provisioner;
 GRANT USAGE ON SCHEMA org TO medflow_app, medflow_provisioner;
 GRANT USAGE ON SCHEMA platform TO medflow_app, medflow_platform, medflow_provisioner;
 GRANT USAGE ON SCHEMA sys TO medflow_app, medflow_platform;
 GRANT EXECUTE ON FUNCTION app.current_clinic_id(), app.current_user_id(), app.current_org_id() TO medflow_app, medflow_provisioner;
-GRANT EXECUTE ON FUNCTION org.find_admin_for_login(text), app.club_by_qr(text), app.report_share_club(text), app.registration_club(text) TO medflow_app;
+GRANT EXECUTE ON FUNCTION org.find_admin_for_login(text), app.club_by_qr(text), app.report_share_club(text), app.registration_club(text), app.member_club_in_org(uuid, uuid, text) TO medflow_app;
 
 -- ---------------------------------------------------------------------------
 -- Club data: RLS on every table in schema "app"
@@ -134,8 +149,11 @@ BEGIN
 
     EXECUTE format('REVOKE ALL ON app.%I FROM medflow_app, medflow_platform, medflow_provisioner', t.name);
 
-    IF t.name IN ('audit_events', 'visit_credits', 'payments', 'member_consents', 'assessment_corrections') THEN
+    IF t.name IN ('audit_events', 'visit_credits', 'payments', 'member_consents') THEN
       EXECUTE format('GRANT SELECT, INSERT ON app.%I TO medflow_app', t.name);
+    ELSIF t.name = 'assessment_corrections' THEN
+      -- DELETE only for erasure: the guard below allows it once the assessment is gone.
+      EXECUTE format('GRANT SELECT, INSERT, DELETE ON app.%I TO medflow_app', t.name);
     ELSE
       EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON app.%I TO medflow_app', t.name);
     END IF;
@@ -227,6 +245,8 @@ GRANT SELECT, INSERT ON platform.audit_events TO medflow_platform;
 GRANT SELECT ON platform.clinic_usage, platform.organization_usage TO medflow_platform;
 GRANT SELECT, INSERT, UPDATE, DELETE ON platform.plan_seat_limits, platform.clinic_seat_limits TO medflow_platform;
 GRANT SELECT ON platform.clinic_role_usage TO medflow_platform;
+-- What client organisations paid NuvaLyf (recorded by operators; corrections are new rows).
+GRANT SELECT, INSERT ON platform.organization_payments TO medflow_platform;
 
 -- Onboarding creates the organisation, its first admin and its clubs in one transaction.
 GRANT SELECT, INSERT ON platform.organizations TO medflow_provisioner;
@@ -235,12 +255,12 @@ GRANT SELECT ON platform.plans, platform.plan_modules TO medflow_provisioner;
 GRANT INSERT ON platform.audit_events TO medflow_provisioner;
 
 -- The app reads only what it needs to resolve a club, its organisation and modules.
-GRANT SELECT (id, name, code, status, organization_id, qr_token, contact_name, contact_email, contact_phone, created_at)
+GRANT SELECT (id, name, code, status, organization_id, qr_token, contact_name, contact_email, contact_phone, suspended_by, created_at)
   ON platform.clinics TO medflow_app;
 GRANT UPDATE (name, contact_name, contact_email, contact_phone, qr_token, updated_at) ON platform.clinics TO medflow_app;
-GRANT SELECT (id, name, code, status, plan_id) ON platform.organizations TO medflow_app;
+GRANT SELECT (id, name, code, status, plan_id, timezone, notice, read_only, paid_until, trial_ends_on) ON platform.organizations TO medflow_app;
 GRANT SELECT ON platform.plan_modules TO medflow_app;
-GRANT SELECT (id, name, max_clubs) ON platform.plans TO medflow_app;
+GRANT SELECT (id, name, max_clubs, max_admins) ON platform.plans TO medflow_app;
 -- Its own account limits only (the view filters to the club in scope).
 GRANT SELECT ON platform.current_clinic_seat_limits TO medflow_app, medflow_provisioner;
 
@@ -260,6 +280,8 @@ CREATE POLICY provisioner_all ON platform.clinics FOR ALL TO medflow_provisioner
 -- Infrastructure
 -- ---------------------------------------------------------------------------
 GRANT SELECT, INSERT, UPDATE, DELETE ON sys.rate_limits TO medflow_app, medflow_platform;
+-- Admin "forgot password" links: created and used by the app before anyone is signed in.
+GRANT SELECT, INSERT, UPDATE, DELETE ON sys.admin_password_resets TO medflow_app;
 
 -- ---------------------------------------------------------------------------
 -- Append-only records (block even the owner role)
@@ -269,7 +291,7 @@ DECLARE tbl text;
 BEGIN
   FOREACH tbl IN ARRAY ARRAY[
     'app.audit_events', 'platform.audit_events', 'org.audit_events',
-    'app.visit_credits', 'app.payments', 'app.member_consents', 'app.assessment_corrections'
+    'app.visit_credits', 'app.payments', 'app.member_consents'
   ] LOOP
     EXECUTE format('DROP TRIGGER IF EXISTS append_only ON %s', tbl);
     EXECUTE format('CREATE TRIGGER append_only BEFORE UPDATE OR DELETE ON %s FOR EACH ROW EXECUTE FUNCTION sys.reject_change()', tbl);
@@ -277,6 +299,25 @@ BEGIN
     EXECUTE format('CREATE TRIGGER no_truncate BEFORE TRUNCATE ON %s FOR EACH STATEMENT EXECUTE FUNCTION sys.reject_change()', tbl);
   END LOOP;
 END $$;
+
+-- Assessment corrections are append-only too, except that erasing a member
+-- (members:privacy) deletes their assessments and then these rows: a
+-- correction may be deleted once its assessment no longer exists.
+CREATE OR REPLACE FUNCTION app.guard_assessment_correction() RETURNS trigger
+  LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog
+  AS $$
+BEGIN
+  IF TG_OP = 'DELETE' AND NOT EXISTS (SELECT 1 FROM app.nutrition_assessments a WHERE a.id = OLD.assessment_id) THEN
+    RETURN OLD;
+  END IF;
+  RAISE EXCEPTION '% on %.% is not allowed: table is append-only', TG_OP, TG_TABLE_SCHEMA, TG_TABLE_NAME
+    USING ERRCODE = 'insufficient_privilege';
+END $$;
+REVOKE ALL ON FUNCTION app.guard_assessment_correction() FROM PUBLIC;
+DROP TRIGGER IF EXISTS append_only ON app.assessment_corrections;
+CREATE TRIGGER append_only BEFORE UPDATE OR DELETE ON app.assessment_corrections FOR EACH ROW EXECUTE FUNCTION app.guard_assessment_correction();
+DROP TRIGGER IF EXISTS no_truncate ON app.assessment_corrections;
+CREATE TRIGGER no_truncate BEFORE TRUNCATE ON app.assessment_corrections FOR EACH STATEMENT EXECUTE FUNCTION sys.reject_change();
 
 -- ---------------------------------------------------------------------------
 -- Billing guards

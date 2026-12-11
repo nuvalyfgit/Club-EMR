@@ -104,6 +104,8 @@ export function FormDialog({
   variant = "primary",
   size = "md",
   wide = false,
+  onClosed,
+  defaultOpen = false,
 }: {
   trigger: React.ReactNode;
   title: string;
@@ -112,10 +114,18 @@ export function FormDialog({
   variant?: ButtonVariant;
   size?: ButtonSize;
   wide?: boolean;
+  /** Called whenever the dialog closes (to reset state kept outside it). */
+  onClosed?: () => void;
+  /** Open on first render (a link such as ?renew=1 that leads straight to the dialog). */
+  defaultOpen?: boolean;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(defaultOpen);
+  const change = (next: boolean) => {
+    setOpen(next);
+    if (!next) onClosed?.();
+  };
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={change}>
       <DialogTrigger asChild>
         <button type="button" className={buttonClass(variant, size)}>
           {trigger}
@@ -126,7 +136,7 @@ export function FormDialog({
           <DialogTitle className="text-xl">{title}</DialogTitle>
           {description && <DialogDescription>{description}</DialogDescription>}
         </DialogHeader>
-        <div className="mt-2">{children(() => setOpen(false))}</div>
+        <div className="mt-2">{children(() => change(false))}</div>
       </DialogContent>
     </Dialog>
   );

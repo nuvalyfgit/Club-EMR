@@ -6,7 +6,7 @@ import { clinicAction } from "@/lib/auth/actions";
 import { appUrl } from "@/lib/app-url";
 import { AppError } from "@/lib/errors";
 import { checkbox, idField, optionalInt, optionalNumber, optionalText, requiredText } from "@/lib/validation";
-import { correctAssessment, createShare, recordAssessment, revokeShare } from "@/features/nutrition/nutrition.service";
+import { correctAssessment, createShare, recordAssessment, revokeShare, voidAssessment } from "@/features/nutrition/nutrition.service";
 import { eq } from "drizzle-orm";
 import { members, nutritionAssessments } from "@/lib/db/schema";
 import { emailEnabled, maskEmail } from "@/lib/email/config";
@@ -44,13 +44,14 @@ const recordSchema = z.object({
   observations: optionalText(4000),
   recommendations: optionalText(4000),
   consentNow: checkbox,
+  ageYears: optionalInt(1, 120, "Age"),
 });
 
 export const recordAssessmentAction = clinicAction({ name: "nutrition.record", permission: "nutrition:write", module: "nutrition", schema: recordSchema }, async ({ session, db, audit }, input) =>
   db(async (tx) => {
     const { rules, today } = await clubScope(tx, session.clinicId);
     if (input.assessedOn > today) throw new AppError("The assessment date cannot be in the future.", { assessedOn: "Cannot be in the future" });
-    const { memberId, assessedOn, sex, deviceModel, goals, observations, recommendations, consentNow, ...m } = input;
+    const { memberId, assessedOn, sex, deviceModel, goals, observations, recommendations, consentNow, ageYears, ...m } = input;
     const row = await recordAssessment(tx, {
       clinicId: session.clinicId,
       memberId,
@@ -62,6 +63,7 @@ export const recordAssessmentAction = clinicAction({ name: "nutrition.record", p
       observations,
       recommendations,
       consentNow,
+      ageYears: ageYears ?? undefined,
       actorId: session.userId,
       rules,
       today,
@@ -89,6 +91,17 @@ export const correctAssessmentAction = clinicAction({ name: "nutrition.correct",
   }),
 );
 
+/** Wrong member or date: the assessment is kept on record but leaves reports and progress. */
+export const voidAssessmentAction = clinicAction(
+  { name: "nutrition.void", permission: "nutrition:write", module: "nutrition", schema: z.object({ assessmentId: idField, reason: requiredText(300, "Reason") }) },
+  async ({ session, db, audit }, input) =>
+    db(async (tx) => {
+      const a = await voidAssessment(tx, { assessmentId: input.assessmentId, reason: input.reason, actorId: session.userId });
+      await audit(tx, { action: "ASSESSMENT_VOIDED", targetType: "assessment", targetId: a.id, memberId: a.memberId, severity: "warning", details: { assessedOn: a.assessedOn, reason: input.reason } });
+      return { memberId: a.memberId };
+    }),
+);
+
 export const createShareAction = clinicAction(
   { name: "nutrition.share", permission: "nutrition:share", module: "nutrition", schema: z.object({ assessmentId: idField, channel: z.enum(["link", "whatsapp", "email"]).default("link") }) },
   async ({ session, db, audit }, input) =>
@@ -113,7 +126,7 @@ export const createShareAction = clinicAction(
       const url = await appUrl(`/r/${token}`);
       if (recipient) {
         // Sent inside the transaction: if the mail server refuses, the link is not created either.
-        await sendEmail(reportEmail({ to: recipient.email, firstName: recipient.firstName, clubName: club.displayName, url, expiresAt: share.expiresAt, verify: rules["sharing.verify"] === "last4" })).catch(() => {
+        await sendEmail({ ...reportEmail({ to: recipient.email, firstName: recipient.firstName, clubName: club.displayName, url, expiresAt: share.expiresAt, verify: rules["sharing.verify"] === "last4", timeZone: club.timezone }), fromName: club.displayName, replyTo: club.email ?? undefined }).catch(() => {
           throw new AppError("The email could not be sent. Check the member's address, or share the link another way.");
         });
       }

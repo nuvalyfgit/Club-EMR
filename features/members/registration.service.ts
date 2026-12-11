@@ -5,12 +5,13 @@ import "server-only";
 // "waiting" page updates live (lib/live.ts) and only ever shows their own request.
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import type { Tx } from "@/lib/db";
-import { consentNotices, memberConsents, registrationRequests } from "@/lib/db/schema";
+import { consentNotices, memberConsents, members, registrationRequests, type MemberDetails } from "@/lib/db/schema";
 import type { RuleValues } from "@/lib/club-rules/registry";
 import { AppError } from "@/lib/errors";
 import { notifyLive } from "@/lib/live";
 import { hashToken, newToken } from "@/lib/member-link";
-import { registrationProblems } from "./member-rules";
+import { guardianProblems, registrationProblems } from "./member-rules";
+import { ageFromDob } from "@/features/member/member-status";
 import { createMember, findMembersByMobile, lockMobile, type Member } from "./members.service";
 import { checkIn, type Actor } from "@/features/attendance/attendance.service";
 
@@ -18,19 +19,25 @@ export type RegistrationRequest = typeof registrationRequests.$inferSelect;
 
 /** The consent notice in force: the rule's text, versioned when it changes. */
 export async function currentNotice(tx: Tx, clinicId: string, rules: RuleValues): Promise<{ version: number; text: string }> {
-  const text = rules["registration.consentText"];
+  return noticeVersion(tx, clinicId, "data_collection", rules["registration.consentText"]);
+}
+
+/** The assessment consent notice (SC-5), versioned the same way as the registration notice. */
+export async function assessmentNotice(tx: Tx, clinicId: string, rules: RuleValues): Promise<{ version: number; text: string }> {
+  return noticeVersion(tx, clinicId, "assessment", rules["nutrition.consentText"]);
+}
+
+/** The latest stored version of a notice; a changed text is stored as the next version. */
+async function noticeVersion(tx: Tx, clinicId: string, purpose: "data_collection" | "assessment", text: string): Promise<{ version: number; text: string }> {
   const [latest] = await tx
     .select()
     .from(consentNotices)
-    .where(and(eq(consentNotices.clinicId, clinicId), eq(consentNotices.purpose, "data_collection")))
+    .where(and(eq(consentNotices.clinicId, clinicId), eq(consentNotices.purpose, purpose)))
     .orderBy(desc(consentNotices.version))
     .limit(1);
   if (latest && latest.text === text) return { version: latest.version, text };
   const version = (latest?.version ?? 0) + 1;
-  await tx
-    .insert(consentNotices)
-    .values({ clinicId, purpose: "data_collection", version, text })
-    .onConflictDoNothing();
+  await tx.insert(consentNotices).values({ clinicId, purpose, version, text }).onConflictDoNothing();
   return { version, text };
 }
 
@@ -44,7 +51,50 @@ export type RegistrationInput = {
   heightCm?: number | null;
   consent: boolean;
   noticeVersion: number;
+  /** YYYY-MM-DD; gives the age when the age is left blank. */
+  dateOfBirth?: string | null;
+  referredBy?: string | null;
+  /** Emergency contact, guardian (under 18) and health declaration. */
+  details?: MemberDetails | null;
+  /** The language the member chose on their phone (en, hi). */
+  language?: string | null;
+  /** A parent or guardian agreed (needed under 18). */
+  guardianConsent?: boolean;
 };
+
+/** Drops empty values so nothing blank is stored (null when nothing is left). */
+export function cleanDetails(details: MemberDetails | null | undefined): MemberDetails | null {
+  if (!details) return null;
+  const out: MemberDetails = {};
+  for (const key of ["emergencyName", "emergencyMobile", "guardianName", "guardianMobile", "healthNote"] as const) {
+    const v = details[key]?.trim();
+    if (v) out[key] = v;
+  }
+  if (details.health && details.health.length > 0) out.health = [...new Set(details.health)];
+  return Object.keys(out).length > 0 ? out : null;
+}
+
+/** The form's checks, and the age to keep (from the date of birth when the age is blank). */
+export function checkRegistration(input: Omit<RegistrationInput, "consent" | "noticeVersion"> & { consent?: boolean; guardianConsent?: boolean }, rules: RuleValues, today: string, requireConsent: boolean) {
+  const dobAge = input.dateOfBirth ? ageFromDob(input.dateOfBirth, today) : null;
+  const age = input.age ?? dobAge;
+  const problems = registrationProblems({ fullName: input.fullName, age, weightKg: input.weightKg }, rules);
+  if (input.dateOfBirth && dobAge === null) problems.dateOfBirth = "Enter a real date of birth, not in the future.";
+  else if (dobAge !== null && input.age !== null && Math.abs(dobAge - input.age) > 1) problems.dateOfBirth = "This date of birth does not match the age entered.";
+  Object.assign(problems, guardianProblems({ age, guardianName: input.details?.guardianName, guardianMobile: input.details?.guardianMobile }));
+  if (requireConsent && age !== null && age < 18 && !input.guardianConsent) problems.guardianConsent = "A parent or guardian must agree for members under 18.";
+  if (requireConsent && !input.consent) problems.consent = "Please agree to the consent notice to register.";
+  return { problems, age };
+}
+
+/** Extra form answers kept on the request (no personal health data here: that is encrypted in `details`). */
+function extraOf(input: { dateOfBirth?: string | null; language?: string | null; guardianConsent?: boolean }): Record<string, string> | null {
+  const extra: Record<string, string> = {};
+  if (input.dateOfBirth) extra.dateOfBirth = input.dateOfBirth;
+  if (input.language === "en" || input.language === "hi") extra.language = input.language;
+  if (input.guardianConsent) extra.guardianConsent = "yes";
+  return Object.keys(extra).length > 0 ? extra : null;
+}
 
 export class FieldProblems extends AppError {
   constructor(public fields: Record<string, string>) {
@@ -53,9 +103,8 @@ export class FieldProblems extends AppError {
 }
 
 /** A new request from the member's phone. Returns the raw status token (kept only in the member's cookie). */
-export async function submitRegistration(tx: Tx, club: { id: string; code: string }, input: RegistrationInput, rules: RuleValues, today: string) {
-  const problems = registrationProblems({ fullName: input.fullName, age: input.age, weightKg: input.weightKg }, rules);
-  if (!input.consent) problems.consent = "Please agree to the consent notice to register.";
+export async function submitRegistration(tx: Tx, club: { id: string; code: string; timezone: string }, input: RegistrationInput, rules: RuleValues, today: string) {
+  const { problems, age } = checkRegistration(input, rules, today, true);
   if (Object.keys(problems).length > 0) throw new FieldProblems(problems);
 
   const notice = await currentNotice(tx, club.id, rules);
@@ -82,9 +131,12 @@ export async function submitRegistration(tx: Tx, club: { id: string; code: strin
       mobile: input.mobile,
       email: input.email || null,
       sex: input.sex || null,
-      age: input.age,
+      age,
       weightKg: input.weightKg === null ? null : input.weightKg.toFixed(1),
       heightCm: input.heightCm === null || input.heightCm === undefined ? null : input.heightCm.toFixed(1),
+      referredBy: input.referredBy?.trim() || null,
+      details: cleanDetails(input.details),
+      extra: extraOf(input),
       consentGiven: true,
       noticeVersion: notice.version,
       accessTokenHash: hash,
@@ -115,7 +167,16 @@ async function lockRequest(tx: Tx, id: string): Promise<RegistrationRequest> {
  * Approves a request: creates the member (with the next member ID), carries
  * the consent over, and opens the first visit by the club's first-visit rule.
  */
-export async function approveRequest(tx: Tx, club: { id: string; code: string }, requestId: string, actor: Actor, rules: RuleValues, today: string): Promise<{ member: Member; visitOpened: boolean }> {
+/** `fullName` corrects a typo in the name before the member is created (UI-13); the request keeps what was typed. */
+export async function approveRequest(
+  tx: Tx,
+  club: { id: string; code: string; timezone: string },
+  requestId: string,
+  actor: Actor,
+  rules: RuleValues,
+  today: string,
+  corrections: { fullName?: string } = {},
+): Promise<{ member: Member; visitOpened: boolean }> {
   const request = await lockRequest(tx, requestId);
   if (request.status === "approved" && request.memberId) {
     throw new AppError("This request has already been approved.");
@@ -126,7 +187,7 @@ export async function approveRequest(tx: Tx, club: { id: string; code: string },
     tx,
     club,
     {
-      fullName: request.fullName,
+      fullName: corrections.fullName?.trim() || request.fullName,
       mobile: request.mobile,
       email: request.email,
       sex: request.sex,
@@ -139,6 +200,16 @@ export async function approveRequest(tx: Tx, club: { id: string; code: string },
     rules,
     today,
   );
+  // What createMember does not take: invited by, date of birth, language and the encrypted details.
+  const extra = request.extra ?? {};
+  const dateOfBirth = extra.dateOfBirth && /^\d{4}-\d{2}-\d{2}$/.test(extra.dateOfBirth) ? extra.dateOfBirth : null;
+  const language = extra.language === "en" || extra.language === "hi" ? extra.language : null;
+  if (request.referredBy || request.details || dateOfBirth || language) {
+    await tx
+      .update(members)
+      .set({ referredBy: request.referredBy, details: request.details, dateOfBirth, language, updatedAt: new Date() })
+      .where(eq(members.id, member.id));
+  }
   await tx
     .update(registrationRequests)
     .set({ status: "approved", memberId: member.id, reviewedBy: actor.id, reviewedAt: new Date(), updatedAt: new Date() })
@@ -148,7 +219,9 @@ export async function approveRequest(tx: Tx, club: { id: string; code: string },
   let visitOpened = false;
   const firstVisit = rules["checkin.firstVisit"];
   if (firstVisit !== "package_required") {
-    await checkIn(tx, { memberId: member.id, source: "reception", actor, today, rules, billingOverride: firstVisit === "free_trial" ? "free_trial" : "to_bill" });
+    // A free first visit counts as the member's free trial; with none allowed it is billed.
+    const trial = firstVisit === "free_trial" && rules["checkin.freeTrials"] > 0;
+    await checkIn(tx, { memberId: member.id, source: "reception", actor, today, rules, timeZone: club.timezone, billingOverride: trial ? "free_trial" : "to_bill" });
     visitOpened = true;
   }
   await notifyLive(tx, { c: club.id, k: "registration", r: request.id, m: member.id });
@@ -178,12 +251,15 @@ export async function requestCorrection(tx: Tx, requestId: string, actor: Actor,
 }
 
 /** The member resubmits after a correction: back to waiting. */
-export async function resubmitRequest(tx: Tx, token: string, input: Omit<RegistrationInput, "consent" | "noticeVersion">, rules: RuleValues) {
+export async function resubmitRequest(tx: Tx, token: string, input: Omit<RegistrationInput, "consent" | "noticeVersion">, rules: RuleValues, today: string) {
   const found = await requestByToken(tx, token);
   if (!found) throw new AppError("This registration link is no longer valid.");
   const request = await lockRequest(tx, found.id);
   if (request.status !== "correction_requested") throw new AppError("This request is not waiting for a correction.");
-  const problems = registrationProblems({ fullName: input.fullName, age: input.age, weightKg: input.weightKg }, rules);
+  // The guardian's agreement given with the request still stands for a correction.
+  const guardianConsent = input.guardianConsent || request.extra?.guardianConsent === "yes";
+  const { problems, age } = checkRegistration({ ...input, guardianConsent }, rules, today, false);
+  if (age !== null && age < 18 && !guardianConsent) problems.guardianConsent = "A parent or guardian must agree for members under 18.";
   if (Object.keys(problems).length > 0) throw new FieldProblems(problems);
   if (input.mobile !== request.mobile && !rules["registration.allowSharedMobile"]) {
     await lockMobile(tx, request.clinicId, input.mobile);
@@ -197,9 +273,12 @@ export async function resubmitRequest(tx: Tx, token: string, input: Omit<Registr
       mobile: input.mobile,
       email: input.email || null,
       sex: input.sex || null,
-      age: input.age,
+      age,
       weightKg: input.weightKg === null ? null : input.weightKg.toFixed(1),
       heightCm: input.heightCm === null || input.heightCm === undefined ? null : input.heightCm.toFixed(1),
+      referredBy: input.referredBy?.trim() || null,
+      details: cleanDetails(input.details),
+      extra: extraOf({ ...input, guardianConsent }),
       submittedAt: new Date(),
       updatedAt: new Date(),
     })

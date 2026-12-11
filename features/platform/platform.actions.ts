@@ -17,7 +17,6 @@ import {
   emailField,
   idField,
   optionalEmail,
-  optionalId,
   optionalInt,
   optionalPhone,
   optionalText,
@@ -27,12 +26,20 @@ import {
   timezoneField,
 } from "@/lib/validation";
 import { eq } from "drizzle-orm";
-import { plans } from "@/lib/db/schema";
-import { onboardOrganization, rescueOrgAdmin } from "./onboarding.service";
+import { organizationUsage, organizations, plans } from "@/lib/db/schema";
+import { recordPlatformAudit } from "@/lib/audit";
+import { appUrl } from "@/lib/app-url";
+import { emailEnabled } from "@/lib/email/config";
+import { sendEmail } from "@/lib/email/mailer";
+import { addDaysToDateString, isValidDateString, todayInTimeZone } from "@/lib/time";
+import { activeAdminCounts, addOwnerAdmin, appointOwner, changeAdminEmail, listOrgAdmins, onboardOrganization, rescueOrgAdmin } from "./onboarding.service";
 import { beginOperatorMfaSetup, finishOperatorMfaSetup, newOperatorRecoveryCodes, resetOperatorMfa, turnOffOperatorMfa } from "./operator-mfa.service";
 import { confirmOperatorEmailCode, sendOperatorEmailCode } from "./operator-email.service";
-import { setClubStatus, setOrganizationPlan, setOrganizationStatus, updateOrganizationContact } from "./organizations.service";
-import { createPlan, updatePlan } from "./plans.service";
+import { recordOrganizationPayment, setClubStatus, setOrganizationPlan, setOrganizationStatus, updateOrganizationAccount, updateOrganizationContact } from "./organizations.service";
+import { clonePlan, createPlan, updatePlan } from "./plans.service";
+import { adminInviteEmail } from "./invite-email";
+import { supportContact } from "./support-contact";
+import { PAYMENT_METHODS, type OrgPaymentMethod } from "./subscription-rules";
 import { setClinicSeatLimits, type ClinicSeatInput, type PlanSeatLimits } from "./seats.service";
 import { MAX_SEATS, roleName, SEAT_ROLE_KEYS } from "@/lib/access/seats";
 import type { SystemRoleKey } from "@/lib/access/roles";
@@ -45,6 +52,43 @@ import {
 
 const PROVISIONER_OFF =
   "Onboarding and admin rescue are switched off: PROVISIONER_DATABASE_URL is not configured on this server.";
+
+const dateField = (label: string) => z.string({ message: `Enter the ${label}` }).trim().refine(isValidDateString, `Enter a valid ${label}`);
+const optionalDate = z
+  .union([z.literal(""), z.string().trim().refine(isValidDateString, "Enter a valid date")])
+  .optional()
+  .transform((v) => (v ? v : null));
+const moneyField = z.string({ message: "Enter the amount" }).trim().regex(/^\d{1,8}(\.\d{1,2})?$/, "Enter an amount like 4999 or 4999.50");
+const billingCycleField = z
+  .union([z.literal(""), z.enum(["monthly", "quarterly", "yearly"])])
+  .optional()
+  .transform((v) => (v ? v : null));
+
+/**
+ * Active admin users of each organisation. The console role cannot read admin
+ * accounts, so this goes through the provisioner; without it, the usage
+ * view's count of every admin account (disabled ones too) stands in.
+ */
+async function adminCountsFor(organizationIds: string[]): Promise<Map<string, number>> {
+  if (organizationIds.length === 0) return new Map();
+  if (isProvisionerConfigured()) return withProvisioner((tx) => activeAdminCounts(tx, organizationIds));
+  const rows = await withPlatform((db) => db.select({ id: organizationUsage.organizationId, n: organizationUsage.adminsTotal }).from(organizationUsage));
+  const wanted = new Set(organizationIds);
+  return new Map(rows.filter((r) => wanted.has(r.id)).map((r) => [r.id, r.n]));
+}
+
+/** Sends the owner the sign-in address (never the password). False when email is off or sending failed. */
+async function sendInvite(input: { to: string; name: string; organizationName: string; operatorId: string; organizationId: string }): Promise<boolean> {
+  if (!emailEnabled()) return false;
+  const signInUrl = await appUrl("/admin/login");
+  try {
+    await sendEmail({ to: input.to, ...adminInviteEmail({ name: input.name, email: input.to, organizationName: input.organizationName, signInUrl, support: supportContact() }) });
+  } catch {
+    return false;
+  }
+  await withPlatform((db) => recordPlatformAudit(db, { operatorId: input.operatorId, action: "ADMIN_INVITE_SENT", targetType: "organization", targetId: input.organizationId, details: { email: input.to } }));
+  return true;
+}
 
 // ---------------------------------------------------------------------------
 // Sign in / out
@@ -113,8 +157,9 @@ const clubLine = z.object({ name: requiredText(200, "Club name"), code: clinicCo
 const onboardSchema = z.object({
   name: requiredText(200, "Organisation name"),
   code: clinicCodeField,
-  planId: optionalId,
+  planId: z.uuid("Choose a plan"),
   timezone: timezoneField,
+  trialDays: optionalInt(0, 365, "Trial days"),
   contactName: optionalText(200),
   contactEmail: optionalEmail,
   contactPhone: optionalPhone,
@@ -139,12 +184,11 @@ export const onboardOrganizationAction = platformAction(
       if (second.data.code === clubs[0].code) throw new AppError("The two clubs need different codes.");
       clubs.push(second.data);
     }
-    return withProvisioner(async (tx) => {
-      if (input.planId) {
-        const [plan] = await tx.select({ maxClubs: plans.maxClubs, isActive: plans.isActive }).from(plans).where(eq(plans.id, input.planId));
-        if (!plan || !plan.isActive) throw new AppError("Choose an active plan.");
-        if (plan.maxClubs !== null && clubs.length > plan.maxClubs) throw new AppError(`That plan allows ${plan.maxClubs} club(s).`);
-      }
+    const trialEndsOn = input.trialDays ? addDaysToDateString(todayInTimeZone(input.timezone), input.trialDays) : null;
+    const created = await withProvisioner(async (tx) => {
+      const [plan] = await tx.select({ maxClubs: plans.maxClubs, isActive: plans.isActive }).from(plans).where(eq(plans.id, input.planId));
+      if (!plan || !plan.isActive) throw new AppError("Choose an active plan.", { planId: "Choose an active plan" });
+      if (plan.maxClubs !== null && clubs.length > plan.maxClubs) throw new AppError(`That plan allows ${plan.maxClubs} club(s).`);
       return onboardOrganization(
         tx,
         {
@@ -152,6 +196,7 @@ export const onboardOrganizationAction = platformAction(
           code: input.code,
           planId: input.planId,
           timezone: input.timezone,
+          trialEndsOn,
           contactName: input.contactName,
           contactEmail: input.contactEmail,
           contactPhone: input.contactPhone,
@@ -162,6 +207,25 @@ export const onboardOrganizationAction = platformAction(
         meta,
       );
     });
+    const invited = await sendInvite({ to: created.ownerEmail, name: input.ownerName, organizationName: input.name, operatorId: operator.id, organizationId: created.organizationId });
+    return { ...created, adminUrl: await appUrl("/admin/login"), invited, trialEndsOn };
+  },
+);
+
+/** Emails an admin the sign-in address again (never a password). */
+export const sendAdminInviteAction = platformAction(
+  { name: "platform.sendAdminInvite", role: "platform_admin", schema: z.object({ organizationId: idField, adminId: idField }) },
+  async ({ operator }, input) => {
+    if (!isProvisionerConfigured()) throw new AppError(PROVISIONER_OFF);
+    if (!emailEnabled()) throw new AppError("Email is not set up on this server. Give the admin the address by phone or message.");
+    const target = (await withProvisioner((tx) => listOrgAdmins(tx, input.organizationId))).find((a) => a.id === input.adminId);
+    if (!target) throw new AppError("That account is not an admin of this organisation.");
+    if (target.status !== "active") throw new AppError("This account is disabled. Rescue it first.");
+    const [org] = await withPlatform((db) => db.select({ name: organizations.name }).from(organizations).where(eq(organizations.id, input.organizationId)).limit(1));
+    if (!org) throw new AppError("Organisation not found.");
+    const sent = await sendInvite({ to: target.email, name: target.name, organizationName: org.name, operatorId: operator.id, organizationId: input.organizationId });
+    if (!sent) throw new AppError("The email could not be sent. Try again in a few minutes.");
+    return { email: target.email };
   },
 );
 
@@ -188,11 +252,86 @@ export const setOrganizationStatusAction = platformAction(
 );
 
 export const setOrganizationPlanAction = platformAction(
-  { name: "platform.setOrganizationPlan", role: "platform_admin", schema: z.object({ organizationId: idField, planId: optionalId }) },
+  { name: "platform.setOrganizationPlan", role: "platform_admin", schema: z.object({ organizationId: idField, planId: z.uuid("Choose a plan") }) },
   async ({ db, audit }, input) => {
+    const activeAdmins = (await adminCountsFor([input.organizationId])).get(input.organizationId) ?? 0;
     await db(async (d) => {
-      await setOrganizationPlan(d, input);
-      await audit(d, { action: "ORGANISATION_PLAN_CHANGED", targetType: "organization", targetId: input.organizationId, details: { planId: input.planId } });
+      const change = await setOrganizationPlan(d, { ...input, activeAdmins });
+      if (change.from.id === change.to.id) return;
+      await audit(d, {
+        action: "ORGANISATION_PLAN_CHANGED",
+        targetType: "organization",
+        targetId: input.organizationId,
+        details: { fromPlanId: change.from.id, fromPlan: change.from.name, toPlanId: change.to.id, toPlan: change.to.name },
+      });
+    });
+  },
+);
+
+/** Notice to the organisation's admins, read-only mode, time zone and trial end. */
+export const updateOrganizationAccountAction = platformAction(
+  {
+    name: "platform.updateOrganizationAccount",
+    role: "platform_admin",
+    schema: z.object({
+      organizationId: idField,
+      notice: optionalText(1000),
+      readOnly: checkbox,
+      timezone: timezoneField,
+      trialEndsOn: optionalDate,
+    }),
+  },
+  async ({ db, audit }, input) =>
+    db(async (d) => {
+      const { changes } = await updateOrganizationAccount(d, {
+        organizationId: input.organizationId,
+        notice: input.notice || null,
+        readOnly: input.readOnly,
+        timezone: input.timezone,
+        trialEndsOn: input.trialEndsOn,
+      });
+      if (changes.length === 0) return { changed: 0 };
+      const readOnlyChange = changes.find((c) => c.key === "readOnly");
+      await audit(d, {
+        action: readOnlyChange ? (input.readOnly ? "ORGANISATION_READ_ONLY_ON" : "ORGANISATION_READ_ONLY_OFF") : "ORGANISATION_ACCOUNT_UPDATED",
+        targetType: "organization",
+        targetId: input.organizationId,
+        details: { changes },
+      });
+      return { changed: changes.length };
+    }),
+);
+
+/** A payment from the organisation to NuvaLyf; moves its paid-up date forward. */
+export const recordOrganizationPaymentAction = platformAction(
+  {
+    name: "platform.recordOrganizationPayment",
+    role: "platform_admin",
+    schema: z.object({
+      organizationId: idField,
+      amount: moneyField,
+      periodFrom: dateField("first day"),
+      periodTo: dateField("last day"),
+      method: z.enum(PAYMENT_METHODS.map((m) => m.value) as [OrgPaymentMethod, ...OrgPaymentMethod[]], { message: "Choose how it was paid" }),
+      reference: optionalText(120),
+      note: optionalText(300),
+      liftReadOnly: checkbox,
+    }),
+  },
+  async ({ operator, db, audit }, input) => {
+    if (Number(input.amount) <= 0) throw new AppError("Enter an amount above zero.", { amount: "Above zero" });
+    return db(async (d) => {
+      const result = await recordOrganizationPayment(d, { ...input, recordedBy: operator.id });
+      await audit(d, {
+        action: "ORGANISATION_PAYMENT_RECORDED",
+        targetType: "organization",
+        targetId: input.organizationId,
+        details: { paymentId: result.paymentId, amount: input.amount, periodFrom: input.periodFrom, periodTo: input.periodTo, method: input.method, reference: input.reference, paidUntilBefore: result.paidUntilBefore, paidUntil: result.paidUntil },
+      });
+      if (result.readOnlyLifted) {
+        await audit(d, { action: "ORGANISATION_READ_ONLY_OFF", targetType: "organization", targetId: input.organizationId, details: { reason: "payment recorded" } });
+      }
+      return { paidUntil: result.paidUntil };
     });
   },
 );
@@ -238,6 +377,43 @@ export const setClubStatusAction = platformAction(
   },
 );
 
+/** A new owner admin for an organisation whose owner left. */
+export const addOwnerAdminAction = platformAction(
+  {
+    name: "platform.addOwnerAdmin",
+    role: "platform_admin",
+    schema: z.object({ organizationId: idField, name: requiredText(200, "Name"), email: emailField }),
+  },
+  async ({ operator, meta }, input) => {
+    if (!isProvisionerConfigured()) throw new AppError(PROVISIONER_OFF);
+    const [org] = await withPlatform((db) =>
+      db.select({ name: organizations.name, maxAdmins: plans.maxAdmins }).from(organizations).leftJoin(plans, eq(plans.id, organizations.planId)).where(eq(organizations.id, input.organizationId)).limit(1),
+    );
+    if (!org) throw new AppError("Organisation not found.");
+    const created = await withProvisioner((tx) => addOwnerAdmin(tx, { ...input, maxAdmins: org.maxAdmins }, operator.id, meta));
+    const invited = await sendInvite({ to: created.email, name: input.name, organizationName: org.name, operatorId: operator.id, organizationId: input.organizationId });
+    return { ...created, invited };
+  },
+);
+
+/** Corrects an admin's sign-in email. */
+export const changeAdminEmailAction = platformAction(
+  { name: "platform.changeAdminEmail", role: "platform_admin", schema: z.object({ organizationId: idField, adminId: idField, email: emailField }) },
+  async ({ operator, meta }, input) => {
+    if (!isProvisionerConfigured()) throw new AppError(PROVISIONER_OFF);
+    return withProvisioner((tx) => changeAdminEmail(tx, input, operator.id, meta));
+  },
+);
+
+/** Makes an admin an owner, optionally removing owner rights from the others. */
+export const appointOwnerAction = platformAction(
+  { name: "platform.appointOwner", role: "platform_admin", schema: z.object({ organizationId: idField, adminId: idField, demoteOthers: checkbox }) },
+  async ({ operator, meta }, input) => {
+    if (!isProvisionerConfigured()) throw new AppError(PROVISIONER_OFF);
+    return withProvisioner((tx) => appointOwner(tx, input, operator.id, meta));
+  },
+);
+
 export const rescueOrgAdminAction = platformAction(
   {
     name: "platform.rescueOrgAdmin",
@@ -278,6 +454,12 @@ const planSchema = z.object({
   name: requiredText(100, "Plan name"),
   description: optionalText(500),
   maxClubs: optionalInt(1, 10000, "Maximum clubs"),
+  maxAdmins: optionalInt(1, 10000, "Maximum admin users"),
+  price: z
+    .union([z.literal(""), moneyField])
+    .optional()
+    .transform((v) => (v ? v : null)),
+  billingCycle: billingCycleField,
   modules: stringList,
   ...seatFields,
 });
@@ -287,10 +469,35 @@ export const createPlanAction = platformAction(
   async ({ db, audit }, input) => {
     await db(async (d) => {
       const seatLimits = toSeatLimits(input);
-      const plan = await createPlan(d, { name: input.name, description: input.description, maxClubs: input.maxClubs, modules: input.modules, seatLimits });
-      await audit(d, { action: "PLAN_CREATED", targetType: "plan", targetId: plan.id, details: { modules: input.modules, seatLimits } });
+      const plan = await createPlan(d, {
+        name: input.name,
+        description: input.description,
+        maxClubs: input.maxClubs,
+        maxAdmins: input.maxAdmins,
+        price: input.price,
+        billingCycle: input.billingCycle,
+        modules: input.modules,
+        seatLimits,
+      });
+      await audit(d, {
+        action: "PLAN_CREATED",
+        targetType: "plan",
+        targetId: plan.id,
+        details: { modules: input.modules, seatLimits, maxClubs: input.maxClubs, maxAdmins: input.maxAdmins, price: input.price, billingCycle: input.billingCycle },
+      });
     });
   },
+);
+
+/** A copy of a plan under a new name. */
+export const clonePlanAction = platformAction(
+  { name: "platform.clonePlan", role: "platform_admin", schema: z.object({ id: idField, name: requiredText(100, "Plan name") }) },
+  async ({ db, audit }, input) =>
+    db(async (d) => {
+      const plan = await clonePlan(d, input);
+      await audit(d, { action: "PLAN_CLONED", targetType: "plan", targetId: plan.id, details: { from: input.id, name: input.name } });
+      return { id: plan.id };
+    }),
 );
 
 export const updatePlanAction = platformAction(
@@ -300,14 +507,35 @@ export const updatePlanAction = platformAction(
     schema: planSchema.extend({ id: idField, isActive: checkbox }),
   },
   async ({ db, audit }, input) => {
+    // Only needed when a limit is set: organisations already over it refuse the save.
+    const onPlan =
+      input.maxAdmins !== null
+        ? (await withPlatform((p) => p.select({ id: organizations.id }).from(organizations).where(eq(organizations.planId, input.id)))).map((o) => o.id)
+        : [];
+    const activeAdmins = await adminCountsFor(onPlan);
     await db(async (d) => {
       const seatLimits = toSeatLimits(input);
-      await updatePlan(d, { id: input.id, name: input.name, description: input.description, maxClubs: input.maxClubs, modules: input.modules, isActive: input.isActive, seatLimits });
+      await updatePlan(
+        d,
+        {
+          id: input.id,
+          name: input.name,
+          description: input.description,
+          maxClubs: input.maxClubs,
+          maxAdmins: input.maxAdmins,
+          price: input.price,
+          billingCycle: input.billingCycle,
+          modules: input.modules,
+          isActive: input.isActive,
+          seatLimits,
+        },
+        activeAdmins,
+      );
       await audit(d, {
         action: "PLAN_UPDATED",
         targetType: "plan",
         targetId: input.id,
-        details: { modules: input.modules, isActive: input.isActive, seatLimits },
+        details: { modules: input.modules, isActive: input.isActive, seatLimits, maxClubs: input.maxClubs, maxAdmins: input.maxAdmins, price: input.price, billingCycle: input.billingCycle },
       });
     });
   },

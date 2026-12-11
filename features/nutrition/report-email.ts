@@ -4,8 +4,12 @@ import type { Email } from "@/lib/email/mailer";
 
 const escapeHtml = (s: string) => s.replace(/[<>&"']/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;", "'": "&#39;" })[c]!);
 
-export function reportEmail(input: { to: string; firstName: string; clubName: string; url: string; expiresAt: Date; verify: boolean }): Email {
-  const until = input.expiresAt.toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" });
+/**
+ * `timeZone` is the club's (MB-26): without it the expiry date was written in
+ * the server's zone and could show the wrong day near midnight.
+ */
+export function reportEmail(input: { to: string; firstName: string; clubName: string; url: string; expiresAt: Date; verify: boolean; timeZone?: string }): Email {
+  const until = input.expiresAt.toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric", timeZone: input.timeZone ?? "Asia/Kolkata" });
   const check = input.verify ? " It asks for the last 4 digits of your mobile number." : "";
   const text = [
     `Hello ${input.firstName},`,

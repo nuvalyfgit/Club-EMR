@@ -14,7 +14,8 @@ export async function GET(request: Request, { params }: { params: Promise<{ toke
     if (result) await recordAudit(tx, { clinicId: open.share.clinicId, actorType: "member", action: "REPORT_PDF_OPENED", targetType: "assessment", targetId: open.share.assessmentId, memberId: open.member.id, meta: requestMetaFrom(request) });
     return result;
   });
-  if (!pdf) return new Response("This link cannot be opened.", { status: 404 });
+  // Expired, withdrawn or not yet verified: the page explains which, in the member's language.
+  if (!pdf) return new Response(null, { status: 303, headers: { Location: `/r/${encodeURIComponent(token)}` } });
   return new Response(Buffer.from(pdf.bytes), {
     headers: { "Content-Type": "application/pdf", "Content-Disposition": `attachment; filename="${pdf.filename}"`, "Cache-Control": "private, no-store" },
   });

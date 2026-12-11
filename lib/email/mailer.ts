@@ -6,7 +6,18 @@ import "server-only";
 import nodemailer, { type Transporter } from "nodemailer";
 import { maskEmail } from "./config";
 
-export type Email = { to: string; subject: string; text: string; html: string };
+export type EmailAttachment = { filename: string; content: Uint8Array; contentType: string };
+export type Email = {
+  to: string;
+  subject: string;
+  text: string;
+  html: string;
+  attachments?: EmailAttachment[];
+  /** Shown as the sender's name (the club), still sent from SMTP_FROM. */
+  fromName?: string;
+  /** Where the member's reply goes (the club's own address). */
+  replyTo?: string;
+};
 
 /** EMAIL_DRIVER=log keeps the last messages here (tests read codes from it). */
 export const logOutbox: Email[] = [];
@@ -46,7 +57,15 @@ export async function sendEmail(email: Email): Promise<void> {
   }
   const from = process.env.SMTP_FROM || process.env.SMTP_USER;
   try {
-    await smtp().sendMail({ from, to: email.to, subject: email.subject, text: email.text, html: email.html });
+    await smtp().sendMail({
+      from: email.fromName && from ? { name: email.fromName.replace(/["<>\r\n]/g, "").slice(0, 80), address: from } : from,
+      replyTo: email.replyTo || undefined,
+      to: email.to,
+      subject: email.subject,
+      text: email.text,
+      html: email.html,
+      attachments: email.attachments?.map((a) => ({ filename: a.filename, content: Buffer.from(a.content), contentType: a.contentType })),
+    });
   } catch (error) {
     // The reason goes to the server log; the address is masked there.
     console.error(`[email] could not send to ${maskEmail(email.to)}:`, error instanceof Error ? error.message : error);

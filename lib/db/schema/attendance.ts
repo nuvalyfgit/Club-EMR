@@ -23,9 +23,13 @@ export const visitSessions = appSchema.table(
     checkInBy: uuid("check_in_by"),
     checkOutSource: varchar("check_out_source", { length: 20 }),
     checkOutBy: uuid("check_out_by"),
-    /** member · reception · auto (overdue closure) */
+    /** member · reception · auto (closing time / forgotten from an earlier day) · forgotten (closed by reception, length unknown) · cancelled */
     closedReason: varchar("closed_reason", { length: 20 }),
     invoiceId: uuid("invoice_id"),
+    /** A closed visit given back to the package by a manager (wrong member, staff mistake). */
+    reversedAt: timestamp("reversed_at", { withTimezone: true }),
+    reversedBy: uuid("reversed_by"),
+    reverseReason: varchar("reverse_reason", { length: 300 }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -55,7 +59,7 @@ export const visitCredits = appSchema.table(
     subscriptionId: uuid("subscription_id").notNull(),
     memberId: uuid("member_id").notNull(),
     sessionId: uuid("session_id"),
-    /** allocate · reserve · consume · release · adjust · carry_over · expire */
+    /** allocate · reserve · consume · release · adjust · carry_over · expire · reverse */
     kind: varchar("kind", { length: 20 }).notNull(),
     visits: integer("visits").notNull(),
     reason: varchar("reason", { length: 300 }),
@@ -64,6 +68,6 @@ export const visitCredits = appSchema.table(
   },
   (t) => [
     index("visit_credits_sub_idx").on(t.clinicId, t.subscriptionId, t.createdAt),
-    check("visit_credits_kind_check", sql`${t.kind} IN ('allocate', 'reserve', 'consume', 'release', 'adjust', 'carry_over', 'expire')`),
+    check("visit_credits_kind_check", sql`${t.kind} IN ('allocate', 'reserve', 'consume', 'release', 'adjust', 'carry_over', 'expire', 'reverse')`),
   ],
 );

@@ -28,20 +28,96 @@ export function invoiceTotals(input: { price: string; discount: string; taxEnabl
   return { subtotal: fromMinor(subtotal), discount: fromMinor(discount), taxRate: rate.toFixed(2), taxAmount: fromMinor(tax), total: fromMinor(total) };
 }
 
-export type PaymentStatus = "paid" | "partial" | "pending" | "void";
+/** "closed": settled partly or wholly by a write-off (a cancelled package, a refund that is not owed again). */
+export type PaymentStatus = "paid" | "partial" | "pending" | "closed" | "void";
 
-export function paymentStatus(invoice: { status: string; total: string; amountPaid: string }): PaymentStatus {
+export function paymentStatus(invoice: { status: string; total: string; amountPaid: string; writtenOff: string }): PaymentStatus {
   if (invoice.status === "void") return "void";
   const total = toMinor(invoice.total);
   const paid = toMinor(invoice.amountPaid);
+  const off = toMinor(invoice.writtenOff);
   if (paid >= total) return "paid";
+  if (off > 0 && paid + off >= total) return "closed";
   return paid > 0 ? "partial" : "pending";
 }
 
-export const PAYMENT_STATUS_LABELS: Record<PaymentStatus, string> = { paid: "Paid", partial: "Partial", pending: "Pending", void: "Void" };
+export const PAYMENT_STATUS_LABELS: Record<PaymentStatus, string> = { paid: "Paid", partial: "Partial", pending: "Pending", closed: "Closed", void: "Void" };
 
-export function balanceDue(invoice: { total: string; amountPaid: string }): string {
-  return fromMinor(Math.max(0, toMinor(invoice.total) - toMinor(invoice.amountPaid)));
+/** What is still owed on an invoice: total less payments and anything written off. */
+export function balanceDue(invoice: { total: string; amountPaid: string; writtenOff: string }): string {
+  return fromMinor(Math.max(0, toMinor(invoice.total) - toMinor(invoice.amountPaid) - toMinor(invoice.writtenOff)));
+}
+
+/**
+ * The fair refund for cancelling a package: the paid share of the visits not
+ * used. Used visits count against paid visits first (free visits are a bonus).
+ */
+export function proRataRefund(input: { paid: string; paidVisits: number; consumed: number }): string {
+  const paid = toMinor(input.paid);
+  if (paid <= 0 || input.paidVisits <= 0) return "0.00";
+  const unusedPaid = Math.max(0, input.paidVisits - input.consumed);
+  return fromMinor(Math.floor((paid * unusedPaid) / input.paidVisits));
+}
+
+/** GST for a supply within the state: half central (CGST), half state (SGST). */
+export function gstSplit(taxAmount: string): { cgst: string; sgst: string } {
+  const tax = toMinor(taxAmount);
+  const cgst = Math.round(tax / 2);
+  return { cgst: fromMinor(cgst), sgst: fromMinor(tax - cgst) };
+}
+
+/** GST state codes (the first two digits of a GSTIN). */
+export const GST_STATES: Record<string, string> = {
+  "01": "Jammu and Kashmir", "02": "Himachal Pradesh", "03": "Punjab", "04": "Chandigarh", "05": "Uttarakhand",
+  "06": "Haryana", "07": "Delhi", "08": "Rajasthan", "09": "Uttar Pradesh", "10": "Bihar", "11": "Sikkim",
+  "12": "Arunachal Pradesh", "13": "Nagaland", "14": "Manipur", "15": "Mizoram", "16": "Tripura", "17": "Meghalaya",
+  "18": "Assam", "19": "West Bengal", "20": "Jharkhand", "21": "Odisha", "22": "Chhattisgarh", "23": "Madhya Pradesh",
+  "24": "Gujarat", "25": "Daman and Diu", "26": "Dadra and Nagar Haveli and Daman and Diu", "27": "Maharashtra",
+  "28": "Andhra Pradesh (old)", "29": "Karnataka", "30": "Goa", "31": "Lakshadweep", "32": "Kerala", "33": "Tamil Nadu",
+  "34": "Puducherry", "35": "Andaman and Nicobar Islands", "36": "Telangana", "37": "Andhra Pradesh", "38": "Ladakh",
+  "97": "Other Territory",
+};
+
+/** "29 - Karnataka" from a GSTIN; null when the GSTIN is missing or its state code unknown. */
+export function placeOfSupply(gstin: string | null | undefined): string | null {
+  const code = gstin?.slice(0, 2);
+  return code && GST_STATES[code] ? `${code} - ${GST_STATES[code]}` : null;
+}
+
+const ONES = ["", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve", "Thirteen", "Fourteen", "Fifteen", "Sixteen", "Seventeen", "Eighteen", "Nineteen"];
+const TENS = ["", "", "Twenty", "Thirty", "Forty", "Fifty", "Sixty", "Seventy", "Eighty", "Ninety"];
+
+function belowHundred(n: number): string {
+  return n < 20 ? ONES[n] : `${TENS[Math.floor(n / 10)]}${n % 10 ? ` ${ONES[n % 10]}` : ""}`;
+}
+
+function belowThousand(n: number): string {
+  const h = Math.floor(n / 100);
+  const rest = n % 100;
+  return [h ? `${ONES[h]} Hundred` : "", rest ? belowHundred(rest) : ""].filter(Boolean).join(" ");
+}
+
+/** Whole number in words, Indian style (lakh, crore): 150000 → "One Lakh Fifty Thousand". */
+export function numberInWords(n: number): string {
+  if (n === 0) return "Zero";
+  const parts: string[] = [];
+  const crore = Math.floor(n / 10_000_000);
+  const lakh = Math.floor((n % 10_000_000) / 100_000);
+  const thousand = Math.floor((n % 100_000) / 1000);
+  const rest = n % 1000;
+  if (crore) parts.push(`${numberInWords(crore)} Crore`);
+  if (lakh) parts.push(`${belowHundred(lakh)} Lakh`);
+  if (thousand) parts.push(`${belowHundred(thousand)} Thousand`);
+  if (rest) parts.push(belowThousand(rest));
+  return parts.join(" ");
+}
+
+/** "Rupees One Thousand Five Hundred and Fifty Paise Only" for 1500.50. */
+export function amountInWords(amount: string): string {
+  const minor = Math.max(0, toMinor(amount));
+  const rupees = Math.floor(minor / 100);
+  const paise = minor % 100;
+  return `Rupees ${numberInWords(rupees)}${paise ? ` and ${belowHundred(paise)} Paise` : ""} Only`;
 }
 
 /** Whether payments so far activate the package, by the club's rule. */
@@ -49,6 +125,7 @@ export function shouldActivate(input: { total: string; amountPaid: string; rule:
   const total = toMinor(input.total);
   const paid = toMinor(input.amountPaid);
   if (total === 0) return true;
+  if (input.rule === "sale") return true;
   if (input.rule === "any") return paid > 0;
   if (input.rule === "percent") return paid * 100 >= total * input.percent;
   return paid >= total;

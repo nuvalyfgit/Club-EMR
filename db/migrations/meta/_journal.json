@@ -15,6 +15,20 @@
       "when": 1796929320567,
       "tag": "0001_package_start_date",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796932367589,
+      "tag": "0002_gap_fixes",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796973662574,
+      "tag": "0003_club_suspend_close",
+      "breakpoints": true
     }
   ]
 }

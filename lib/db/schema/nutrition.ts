@@ -76,6 +76,10 @@ export const nutritionAssessments = appSchema.table(
     consentRecorded: boolean("consent_recorded").notNull(),
     subscriptionId: uuid("subscription_id"),
     version: integer("version").notNull().default(1),
+    /** Withdrawn by a manager (wrong member or date); kept for the record, left out of reports and progress. */
+    voidedAt: timestamp("voided_at", { withTimezone: true }),
+    voidedBy: uuid("voided_by"),
+    voidReason: varchar("void_reason", { length: 300 }),
     assessedBy: uuid("assessed_by"),
     createdAt: createdAt(),
     updatedAt: updatedAt(),

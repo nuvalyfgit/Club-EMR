@@ -1,4 +1,4 @@
-import { boolean, check, index, integer, jsonb, primaryKey, text, timestamp, uniqueIndex, uuid, varchar } from "drizzle-orm/pg-core";
+import { boolean, check, date, index, integer, jsonb, numeric, primaryKey, text, timestamp, uniqueIndex, uuid, varchar } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import { createdAt, id, platformSchema, updatedAt } from "./_shared";
 import { encryptedText } from "./_encrypted";
@@ -12,6 +12,11 @@ export const plans = platformSchema.table(
     description: text("description"),
     /** Most clubs an organisation on this plan may run. Null: no limit. */
     maxClubs: integer("max_clubs"),
+    /** Most admin users an organisation on this plan may have. Null: no limit. */
+    maxAdmins: integer("max_admins"),
+    /** What the plan costs per billing cycle (for NuvaLyf's own records). Null: not priced. */
+    price: numeric("price", { precision: 12, scale: 2 }),
+    billingCycle: varchar("billing_cycle", { length: 10 }),
     isActive: boolean("is_active").notNull().default(true),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
@@ -19,6 +24,9 @@ export const plans = platformSchema.table(
   (t) => [
     uniqueIndex("plans_name_lower_idx").on(sql`lower(${t.name})`),
     check("plans_max_clubs_check", sql`${t.maxClubs} IS NULL OR ${t.maxClubs} BETWEEN 1 AND 10000`),
+    check("plans_max_admins_check", sql`${t.maxAdmins} IS NULL OR ${t.maxAdmins} BETWEEN 1 AND 10000`),
+    check("plans_price_check", sql`${t.price} IS NULL OR ${t.price} >= 0`),
+    check("plans_cycle_check", sql`${t.billingCycle} IS NULL OR ${t.billingCycle} IN ('monthly', 'quarterly', 'yearly')`),
   ],
 );
 
@@ -65,6 +73,15 @@ export const organizations = platformSchema.table(
     contactName: varchar("contact_name", { length: 200 }),
     contactEmail: varchar("contact_email", { length: 255 }),
     contactPhone: varchar("contact_phone", { length: 50 }),
+    /** Time zone for organisation-wide pages (Admin dashboard, finance, audit). */
+    timezone: varchar("timezone", { length: 64 }).notNull().default("Asia/Kolkata"),
+    /** Subscription with NuvaLyf: trial end and the date paid up to. Null: not tracked. */
+    trialEndsOn: date("trial_ends_on"),
+    paidUntil: date("paid_until"),
+    /** A message shown to the organisation's admins (e.g. a payment reminder). */
+    notice: text("notice"),
+    /** Admins and staff can read and export but not change anything (before a suspension). */
+    readOnly: boolean("read_only").notNull().default(false),
     suspendedAt: timestamp("suspended_at", { withTimezone: true }),
     suspendedReason: text("suspended_reason"),
     createdBy: uuid("created_by"),
@@ -100,6 +117,12 @@ export const clinics = platformSchema.table(
     contactPhone: varchar("contact_phone", { length: 50 }),
     suspendedAt: timestamp("suspended_at", { withTimezone: true }),
     suspendedReason: text("suspended_reason"),
+    /** Who suspended it: "platform" (NuvaLyf) or "organization" (its own owner). Null on old rows means NuvaLyf. */
+    suspendedBy: varchar("suspended_by", { length: 20 }),
+    /** Deleted by the organisation's owner: hidden everywhere, records kept for tax. NuvaLyf can restore it. */
+    closedAt: timestamp("closed_at", { withTimezone: true }),
+    closedBy: uuid("closed_by"),
+    closedReason: text("closed_reason"),
     createdBy: uuid("created_by"),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
@@ -108,7 +131,8 @@ export const clinics = platformSchema.table(
     uniqueIndex("clinics_code_idx").on(t.code),
     uniqueIndex("clinics_qr_token_idx").on(t.qrToken),
     index("clinics_organization_idx").on(t.organizationId),
-    check("clinics_status_check", sql`${t.status} IN ('active', 'suspended')`),
+    check("clinics_status_check", sql`${t.status} IN ('active', 'suspended', 'closed')`),
+    check("clinics_suspended_by_check", sql`${t.suspendedBy} IS NULL OR ${t.suspendedBy} IN ('platform', 'organization')`),
     check("clinics_code_format_check", sql`${t.code} ~ '^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$'`),
   ],
 );
@@ -239,3 +263,29 @@ export const organizationUsage = platformSchema
     lastAdminLoginAt: timestamp("last_admin_login_at", { withTimezone: true }),
   })
   .existing();
+
+/** Payments an organisation made to NuvaLyf for its subscription (recorded by an operator). */
+export const organizationPayments = platformSchema.table(
+  "organization_payments",
+  {
+    id: id(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "restrict" }),
+    amount: numeric("amount", { precision: 12, scale: 2 }).notNull(),
+    /** The subscription period this payment covers. */
+    periodFrom: date("period_from").notNull(),
+    periodTo: date("period_to").notNull(),
+    method: varchar("method", { length: 20 }).notNull(),
+    reference: varchar("reference", { length: 120 }),
+    note: varchar("note", { length: 300 }),
+    recordedBy: uuid("recorded_by"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("organization_payments_org_idx").on(t.organizationId, t.createdAt),
+    check("organization_payments_amount_check", sql`${t.amount} > 0`),
+    check("organization_payments_period_check", sql`${t.periodTo} >= ${t.periodFrom}`),
+    check("organization_payments_method_check", sql`${t.method} IN ('bank_transfer', 'upi', 'card', 'cash', 'cheque', 'other')`),
+  ],
+);

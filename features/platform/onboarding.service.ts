@@ -3,7 +3,7 @@ import "server-only";
 // The operations that need the provisioner role: onboarding an organisation
 // (its owner admin and first clubs) and rescuing a locked-out owner admin.
 // Both write organisation and club records the console's own role cannot touch.
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, ne, sql } from "drizzle-orm";
 import type { Tx } from "@/lib/db";
 import { admins, orgAuditEvents, orgSettings, organizations, platformAuditEvents } from "@/lib/db/schema";
 import { AppError, isUniqueViolation } from "@/lib/errors";
@@ -17,6 +17,8 @@ export type OnboardOrganizationInput = {
   code: string;
   planId: string | null;
   timezone: string;
+  /** NuvaLyf trial end (YYYY-MM-DD); null when billing starts straight away or is not tracked. */
+  trialEndsOn?: string | null;
   contactName?: string;
   contactEmail?: string;
   contactPhone?: string;
@@ -50,6 +52,8 @@ export async function onboardOrganization(
         name: input.name.trim(),
         code: input.code.trim().toLowerCase(),
         planId: input.planId,
+        timezone: input.timezone,
+        trialEndsOn: input.trialEndsOn ?? null,
         contactName: input.contactName || null,
         contactEmail: input.contactEmail || null,
         contactPhone: input.contactPhone || null,
@@ -116,7 +120,7 @@ export async function onboardOrganization(
     action: "ORGANISATION_ONBOARDED",
     targetType: "organization",
     targetId: organizationId,
-    details: { code: input.code, planId: input.planId, ownerEmail: input.owner.email, clubs: clubs.map((c) => c.code) },
+    details: { code: input.code, planId: input.planId, trialEndsOn: input.trialEndsOn ?? null, ownerEmail: input.owner.email, clubs: clubs.map((c) => c.code) },
     ipAddress: meta.ipAddress,
   });
 
@@ -180,4 +184,137 @@ export async function rescueOrgAdmin(
   });
 
   return { email: target.email, oneTimePassword };
+}
+
+/** Active admin users per organisation (plan limits count these). */
+export async function activeAdminCounts(tx: Tx, organizationIds: string[]): Promise<Map<string, number>> {
+  if (organizationIds.length === 0) return new Map();
+  const rows = await tx
+    .select({ organizationId: admins.organizationId, n: sql<number>`count(*)::int` })
+    .from(admins)
+    .where(and(inArray(admins.organizationId, organizationIds), eq(admins.status, "active")))
+    .groupBy(admins.organizationId);
+  return new Map(rows.map((r) => [r.organizationId, Number(r.n)]));
+}
+
+async function auditBoth(
+  tx: Tx,
+  input: { organizationId: string; operatorId: string; action: string; adminId: string; details: Record<string, unknown>; meta: RequestMeta },
+) {
+  await tx.insert(orgAuditEvents).values({
+    organizationId: input.organizationId,
+    action: input.action,
+    targetType: "admin",
+    targetId: input.adminId,
+    details: { operatorId: input.operatorId, ...input.details },
+    ipAddress: input.meta.ipAddress,
+    userAgent: input.meta.userAgent?.slice(0, 300) ?? null,
+  });
+  await tx.insert(platformAuditEvents).values({
+    operatorId: input.operatorId,
+    action: input.action,
+    targetType: "organization",
+    targetId: input.organizationId,
+    details: { adminId: input.adminId, ...input.details },
+    ipAddress: input.meta.ipAddress,
+  });
+}
+
+/**
+ * Adds an owner admin to an organisation whose owner has left (or never
+ * signed in), within the plan's admin limit. Returns a one-time password.
+ */
+export async function addOwnerAdmin(
+  tx: Tx,
+  input: { organizationId: string; name: string; email: string; maxAdmins: number | null },
+  operatorId: string,
+  meta: RequestMeta,
+): Promise<{ adminId: string; email: string; oneTimePassword: string }> {
+  if (input.maxAdmins !== null) {
+    const active = (await activeAdminCounts(tx, [input.organizationId])).get(input.organizationId) ?? 0;
+    if (active >= input.maxAdmins) {
+      throw new AppError(`The plan allows ${input.maxAdmins} active admin user${input.maxAdmins === 1 ? "" : "s"} and all are in use. Disable one in the Admin panel, or move the organisation to a larger plan.`);
+    }
+  }
+  const oneTimePassword = generateOneTimePassword();
+  const email = input.email.trim().toLowerCase();
+  let adminId: string;
+  try {
+    const [created] = await tx
+      .insert(admins)
+      .values({
+        organizationId: input.organizationId,
+        email,
+        name: input.name.trim(),
+        passwordHash: await hashPassword(oneTimePassword),
+        isOwner: true,
+        allClubs: true,
+        canViewNutrition: true,
+        mustChangePassword: true,
+        createdBy: null,
+      })
+      .returning({ id: admins.id });
+    adminId = created.id;
+  } catch (error) {
+    if (isUniqueViolation(error)) throw new AppError(`An admin with the email ${email} already exists.`, { email: "Already in use" });
+    throw error;
+  }
+  await auditBoth(tx, { organizationId: input.organizationId, operatorId, action: "OWNER_ADDED", adminId, details: { email }, meta });
+  return { adminId, email, oneTimePassword };
+}
+
+/**
+ * Corrects an admin's sign-in email (e.g. the owner left the company and the
+ * mailbox went with them). Their sessions end; the password is unchanged.
+ */
+export async function changeAdminEmail(
+  tx: Tx,
+  input: { organizationId: string; adminId: string; email: string },
+  operatorId: string,
+  meta: RequestMeta,
+): Promise<{ from: string; to: string }> {
+  const target = (await listOrgAdmins(tx, input.organizationId)).find((a) => a.id === input.adminId);
+  if (!target) throw new AppError("That account is not an admin of this organisation.");
+  const email = input.email.trim().toLowerCase();
+  if (email === target.email.toLowerCase()) throw new AppError("That is already the account's email.", { email: "Same as now" });
+  try {
+    await tx
+      .update(admins)
+      .set({ email, sessionVersion: sql`${admins.sessionVersion} + 1`, updatedAt: new Date() })
+      .where(and(eq(admins.id, target.id), eq(admins.organizationId, input.organizationId)));
+  } catch (error) {
+    if (isUniqueViolation(error)) throw new AppError(`An admin with the email ${email} already exists.`, { email: "Already in use" });
+    throw error;
+  }
+  await auditBoth(tx, { organizationId: input.organizationId, operatorId, action: "ADMIN_EMAIL_CHANGED", adminId: target.id, details: { from: target.email, to: email }, meta });
+  return { from: target.email, to: email };
+}
+
+/**
+ * Makes an active admin an owner (all clubs, nutrition). With `demoteOthers`,
+ * the other owners become ordinary admins; there is always at least one owner.
+ */
+export async function appointOwner(
+  tx: Tx,
+  input: { organizationId: string; adminId: string; demoteOthers: boolean },
+  operatorId: string,
+  meta: RequestMeta,
+): Promise<{ email: string; demoted: string[] }> {
+  const accounts = await listOrgAdmins(tx, input.organizationId);
+  const target = accounts.find((a) => a.id === input.adminId);
+  if (!target) throw new AppError("That account is not an admin of this organisation.");
+  if (target.status !== "active") throw new AppError("Only an active admin can become an owner. Rescue the account first to re-activate it.");
+  await tx
+    .update(admins)
+    .set({ isOwner: true, allClubs: true, canViewNutrition: true, sessionVersion: sql`${admins.sessionVersion} + 1`, updatedAt: new Date() })
+    .where(and(eq(admins.id, target.id), eq(admins.organizationId, input.organizationId)));
+  const demoted = input.demoteOthers ? accounts.filter((a) => a.isOwner && a.id !== target.id) : [];
+  if (demoted.length) {
+    await tx
+      .update(admins)
+      .set({ isOwner: false, sessionVersion: sql`${admins.sessionVersion} + 1`, updatedAt: new Date() })
+      .where(and(eq(admins.organizationId, input.organizationId), ne(admins.id, target.id), eq(admins.isOwner, true)));
+  }
+  await auditBoth(tx, { organizationId: input.organizationId, operatorId, action: "OWNER_APPOINTED", adminId: target.id, details: { email: target.email, demoted: demoted.map((d) => d.email) }, meta });
+  return { email: target.email, demoted: demoted.map((d) => d.email) };
 }

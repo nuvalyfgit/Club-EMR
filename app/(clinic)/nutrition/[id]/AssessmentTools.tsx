@@ -20,22 +20,28 @@ export function CorrectionDialog({ assessmentId, initial }: { assessmentId: stri
 /** Creates a secure link; the address is shown once (only its hash is stored). */
 export function ShareLink({ assessmentId, mobile, firstName, clubName, whatsapp, verify, email }: { assessmentId: string; mobile: string; firstName: string; clubName: string; whatsapp: boolean; verify: boolean; email: string | null }) {
   const [pending, setPending] = useState(false);
-  const [link, setLink] = useState<{ url: string; expiresAt: string } | null>(null);
+  const [link, setLink] = useState<{ url: string; expiresAt: string; whatsapp: string | null } | null>(null);
   const [copied, setCopied] = useState(false);
+  const message = (url: string) => `Hello ${firstName}, here is your nutrition report from ${clubName}: ${url}${verify ? " It asks for the last 4 digits of your mobile number." : ""}`;
 
   async function create(channel: "link" | "whatsapp" | "email") {
+    // Open the WhatsApp tab during the click itself (MB-25): a window opened
+    // after waiting for the server is stopped by pop-up blockers, on iPhone too.
+    const tab = channel === "whatsapp" ? window.open("about:blank", "_blank") : null;
     setPending(true);
-    const result = await createShareAction({ assessmentId, channel });
+    const result = await createShareAction({ assessmentId, channel }).catch(() => ({ ok: false as const, error: "Could not reach the server. Check your connection and try again." }));
     setPending(false);
     if (!result.ok) {
+      tab?.close();
       toast.error(result.error);
       return;
     }
-    setLink(result.data);
+    const wa = channel === "whatsapp" ? whatsappLink(mobile, message(result.data.url)) : null;
+    setLink({ url: result.data.url, expiresAt: result.data.expiresAt, whatsapp: wa });
     if (result.data.sentTo) toast.success(`Report link emailed to ${result.data.sentTo}`);
-    if (channel === "whatsapp") {
-      const note = verify ? " It asks for the last 4 digits of your mobile number." : "";
-      window.open(whatsappLink(mobile, `Hello ${firstName}, here is your nutrition report from ${clubName}: ${result.data.url}${note}`), "_blank", "noopener");
+    if (tab && wa) {
+      tab.opener = null;
+      tab.location.href = wa;
     }
   }
 
@@ -76,6 +82,11 @@ export function ShareLink({ assessmentId, mobile, firstName, clubName, whatsapp,
               {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
             </button>
           </div>
+          {link.whatsapp && (
+            <a href={link.whatsapp} target="_blank" rel="noopener noreferrer" className={buttonClass("secondary", "sm")}>
+              <MessageCircle className="h-4 w-4" aria-hidden /> WhatsApp did not open? Open it here
+            </a>
+          )}
         </div>
       )}
     </div>

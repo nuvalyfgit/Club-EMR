@@ -8,7 +8,7 @@ import { listOperators } from "@/features/platform/operators.service";
 import { formatRelative } from "@/lib/format";
 import { CreateOperatorDialog, EditOperatorDialog, ResetOperatorPasswordDialog, ResetOperatorTwoStepButton } from "./OperatorForms";
 
-export const metadata = { title: "Operators · Operations console" };
+export const metadata = { title: "Operators · Super Admin" };
 
 export default async function OperatorsPage() {
   const me = await requireOperator({ role: "platform_admin" });
@@ -27,6 +27,7 @@ export default async function OperatorsPage() {
         <DataTable
           rows={operators}
           rowKey={(o) => o.id}
+          empty={<p className="text-sm text-zinc-500">No operators yet.</p>}
           columns={[
             {
               key: "operator",

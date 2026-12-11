@@ -6,10 +6,11 @@ import { inputClass } from "@/components/app/styles";
 import { cn } from "@/lib/utils";
 import { PageHeader, PageShell, Panel } from "@/components/app/page";
 import { requireClinic } from "@/lib/auth/clinic-session";
-import { and, desc, eq } from "drizzle-orm";
-import { memberConsents } from "@/lib/db/schema";
+import { and, desc, eq, sql } from "drizzle-orm";
+import { memberConsents, subscriptions } from "@/lib/db/schema";
 import { ageToday } from "@/features/members/member-rules";
 import { getMember, listMembers } from "@/features/members/members.service";
+import { assessmentNotice } from "@/features/members/registration.service";
 import { withClub } from "@/features/club/page-data";
 import { AssessmentForm } from "../AssessmentForm";
 
@@ -25,12 +26,18 @@ export default async function NewAssessmentPage({ searchParams }: { searchParams
     const member = await getMember(tx, memberId);
     if (!member) return null;
     const [consent] = await tx
-      .select({ granted: memberConsents.granted })
+      .select({ granted: memberConsents.granted, noticeVersion: memberConsents.noticeVersion })
       .from(memberConsents)
       .where(and(eq(memberConsents.memberId, memberId), eq(memberConsents.purpose, "assessment")))
       .orderBy(desc(memberConsents.createdAt))
       .limit(1);
-    return { club, rules, today, member, consented: Boolean(consent?.granted) };
+    const notice = await assessmentNotice(tx, club.id, rules);
+    // Included assessments of the packages running now (UI-14: "1 of 2 used").
+    const [credits] = await tx
+      .select({ allocated: sql<number>`coalesce(sum(${subscriptions.assessmentsAllocated}), 0)::int`, used: sql<number>`coalesce(sum(${subscriptions.assessmentsUsed}), 0)::int` })
+      .from(subscriptions)
+      .where(and(eq(subscriptions.memberId, memberId), eq(subscriptions.status, "active")));
+    return { club, rules, today, member, notice, consented: Boolean(consent?.granted) && consent!.noticeVersion >= notice.version, credits: { allocated: Number(credits?.allocated ?? 0), used: Number(credits?.used ?? 0) } };
   });
   if (!data) notFound();
   const { member, rules } = data;
@@ -40,22 +47,32 @@ export default async function NewAssessmentPage({ searchParams }: { searchParams
   return (
     <PageShell width="default">
       <PageHeader icon={Apple} eyebrow={<span className="font-mono">{member.memberCode}</span>} title={`Assessment for ${member.fullName}`} description="Height and weight are required. Add whatever the body-composition device shows." />
+      {member.status !== "active" && (
+        <p role="status" className="rounded-2xl border border-amber-200 bg-amber-50 px-5 py-3 text-sm text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-300">
+          This member is not active. Check with reception before assessing.
+        </p>
+      )}
+      {rules["packages.assessmentUsesCredit"] && (
+        <p className={data.credits.allocated > 0 && data.credits.used >= data.credits.allocated ? "text-sm font-medium text-amber-700 dark:text-amber-400" : "text-sm text-zinc-600 dark:text-zinc-400"}>
+          {data.credits.allocated > 0
+            ? `Included assessments: ${data.credits.used} of ${data.credits.allocated} used${data.credits.used >= data.credits.allocated ? (rules["nutrition.creditRequired"] ? ". None left: sell a package that includes assessments first." : ". None left: this one is not covered by the package.") : "."}`
+            : rules["nutrition.creditRequired"]
+              ? "The running package includes no assessments: sell one that does first."
+              : "The running package includes no assessments."}
+        </p>
+      )}
       <Panel>
-        {age === null ? (
-          <p className="text-sm text-amber-700">Add the member&apos;s age or date of birth on their profile first: the reference ranges depend on it.</p>
-        ) : (
-          <AssessmentForm
-            memberId={member.id}
-            today={data.today}
-            defaultSex={member.sex}
-            age={age}
-            defaultHeight={member.heightCm}
-            needsConsent={!data.consented}
-            consentText="I agree to have my body measurements taken and recorded by the club, to receive a report of them, and to have them compared with my later assessments. I can ask the club to stop at any time."
-            devices={devices}
-            bmrMinAge={rules["nutrition.bmrMinAge"]}
-          />
-        )}
+        <AssessmentForm
+          memberId={member.id}
+          today={data.today}
+          defaultSex={member.sex}
+          age={age}
+          defaultHeight={member.heightCm}
+          needsConsent={!data.consented}
+          consentText={data.notice.text}
+          devices={devices}
+          bmrMinAge={rules["nutrition.bmrMinAge"]}
+        />
       </Panel>
     </PageShell>
   );
@@ -63,7 +80,7 @@ export default async function NewAssessmentPage({ searchParams }: { searchParams
 
 /** No member chosen yet: find one first. */
 async function ChooseMember({ ctx, q }: { ctx: Awaited<ReturnType<typeof requireClinic>>; q: string }) {
-  const found = q ? await withClub(ctx, (tx) => listMembers(tx, { q, limit: 20 })) : null;
+  const found = q ? await withClub(ctx, (tx) => listMembers(tx, { q, status: "active", limit: 20 })) : null;
   return (
     <PageShell width="default">
       <PageHeader icon={Apple} title="New assessment" description="Find the member first." />
@@ -77,7 +94,7 @@ async function ChooseMember({ ctx, q }: { ctx: Awaited<ReturnType<typeof require
         </form>
         {found && (
           <ul className="mt-5 divide-y divide-zinc-100 rounded-xl border border-zinc-200 dark:divide-zinc-800 dark:border-zinc-800">
-            {found.rows.length === 0 && <li className="px-4 py-6 text-center text-sm text-zinc-500">No members match.</li>}
+            {found.rows.length === 0 && <li className="px-4 py-6 text-center text-sm text-zinc-500">No active members match.</li>}
             {found.rows.map((m) => (
               <li key={m.id}>
                 <Link href={`/nutrition/new?member=${m.id}`} className="flex items-center justify-between px-4 py-3 text-sm hover:bg-zinc-50 dark:hover:bg-zinc-800/40">

@@ -1,5 +1,9 @@
 import Link from "next/link";
-import { Apple, CalendarClock } from "lucide-react";
+import { Apple, CalendarClock, Plus, Search } from "lucide-react";
+import { buttonClass } from "@/components/app/buttons";
+import { inputClass } from "@/components/app/styles";
+import { can } from "@/lib/auth/clinic-session";
+import { cn } from "@/lib/utils";
 import { DataTable } from "@/components/app/data-table";
 import { EmptyState, PageHeader, PageShell, Panel } from "@/components/app/page";
 import { StatusBadge } from "@/components/app/status-badge";
@@ -11,19 +15,32 @@ import { withClub } from "@/features/club/page-data";
 
 export const metadata = { title: "Nutrition" };
 
-export default async function NutritionPage() {
+export default async function NutritionPage({ searchParams }: { searchParams: Promise<{ q?: string }> }) {
   const ctx = await requireClinic({ permission: "nutrition:read", module: "nutrition" });
+  const q = (await searchParams).q?.trim().slice(0, 80) ?? "";
   const data = await withClub(ctx, async (tx, { club, today }) => ({
     club,
     today,
     due: await dueAssessments(tx, addDaysToDateString(today, 7), 50),
-    recent: await recentAssessments(tx, 30),
+    recent: await recentAssessments(tx, q ? 100 : 30, q || undefined),
   }));
   const tz = data.club.timezone;
 
   return (
     <PageShell>
-      <PageHeader icon={Apple} eyebrow={data.club.displayName} title="Nutrition" description="Body-composition assessments and reports. Start a new assessment from the member's profile." />
+      <PageHeader
+        icon={Apple}
+        eyebrow={data.club.displayName}
+        title="Nutrition"
+        description="Body-composition assessments and reports."
+        actions={
+          can(ctx, "nutrition:write") ? (
+            <Link href="/nutrition/new" className={buttonClass("primary", "md")}>
+              <Plus className="h-4 w-4" aria-hidden /> New assessment
+            </Link>
+          ) : undefined
+        }
+      />
 
       <div className="grid gap-8 lg:grid-cols-2">
         <Panel flush title="Due soon" description="Next assessment due within a week, or overdue.">
@@ -62,7 +79,18 @@ export default async function NutritionPage() {
           />
         </Panel>
 
-        <Panel flush title="Recent assessments">
+        <Panel
+          flush
+          title={q ? `Assessments matching “${q}”` : "Recent assessments"}
+          actions={
+            <form role="search" className="flex gap-2">
+              <input name="q" defaultValue={q} placeholder="Name, ID or mobile" aria-label="Search assessments" className={cn(inputClass, "h-10 w-full sm:w-48")} />
+              <button type="submit" className={buttonClass("secondary", "sm")} aria-label="Search">
+                <Search className="h-4 w-4" aria-hidden />
+              </button>
+            </form>
+          }
+        >
           <DataTable
             rows={data.recent}
             rowKey={(a) => a.id}

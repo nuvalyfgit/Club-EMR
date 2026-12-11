@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ActionForm, Field, PasswordInput, SubmitButton, TextInput } from "@/components/app/form";
 import { TwoStepCodeField } from "@/components/auth/two-step-code-field";
@@ -21,6 +22,9 @@ export default function AdminLoginForm() {
       <SubmitButton size="lg" className="w-full" pendingLabel="Signing in...">
         Sign in
       </SubmitButton>
+      <Link href="/admin/forgot-password" className="block text-center text-sm font-medium text-(--accent-text) hover:underline">
+        Forgot password?
+      </Link>
     </ActionForm>
   );
 }

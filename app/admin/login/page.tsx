@@ -2,13 +2,14 @@ import { redirect } from "next/navigation";
 import { AuthLayout, Notice } from "@/components/app/auth-layout";
 import { getAdminSession } from "@/lib/auth/admin-session";
 import AdminLoginForm from "./AdminLoginForm";
+import { suspendedMessage } from "@/features/platform/support-contact";
 
 export const metadata = { title: "Admin sign-in" };
 
 const REASONS: Record<string, string> = {
   disabled: "This admin account has been disabled. Ask your organisation's owner.",
   expired: "Your session ended. Sessions last eight hours, and end when your access changes.",
-  suspended: "Your organisation's account is suspended. Please contact NuvaLyf support.",
+  suspended: suspendedMessage(),
 };
 
 export default async function AdminLoginPage({ searchParams }: { searchParams: Promise<{ reason?: string }> }) {

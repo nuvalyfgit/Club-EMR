@@ -149,7 +149,7 @@ async function seedClub(clinicId: string, managerId: string, coachId: string, se
         if (random() < 0.45) continue;
         try {
           // Refused (in code, before any write) once a package is used up.
-          await checkIn(tx, { memberId: id, source: "member", actor, today, rules });
+          await checkIn(tx, { memberId: id, source: "member", actor, today, rules, timeZone: club.timezone });
         } catch {
           continue;
         }
@@ -160,12 +160,12 @@ async function seedClub(clinicId: string, managerId: string, coachId: string, se
     // Three members inside right now, one unbilled walk-in.
     for (const id of memberIds.slice(0, 6)) {
       try {
-        await checkIn(tx, { memberId: id, source: "member", actor, today, rules });
+        await checkIn(tx, { memberId: id, source: "member", actor, today, rules, timeZone: club.timezone });
       } catch {
         // package used up
       }
     }
-    await checkIn(tx, { memberId: memberIds[12], source: "reception", actor, today, rules });
+    await checkIn(tx, { memberId: memberIds[12], source: "reception", actor, today, rules, timeZone: club.timezone });
 
     // Assessments: a baseline and follow-ups for three members.
     for (const [k, id] of memberIds.slice(0, 3).entries()) {

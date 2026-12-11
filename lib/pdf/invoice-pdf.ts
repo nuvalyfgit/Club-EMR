@@ -1,43 +1,30 @@
 import "server-only";
 
-// Club invoice / receipt PDF on the club letterhead. One line per invoice
-// (a package, a single visit or another charge), tax shown when charged.
+// Club invoice / receipt PDF on the club letterhead, from the same
+// InvoiceDocument as the print page and the 80 mm receipt.
 import { formatDate, formatDateTime } from "@/lib/format";
 import { formatMoney } from "@/lib/money";
-import { METHOD_LABELS } from "@/features/billing/billing-rules";
+import type { InvoiceDocument } from "@/features/billing/invoice-document";
 import { ACCENT, Letter, MARGIN, MUTED, type Letterhead } from "./letter";
 
 export type InvoiceForPdf = {
-  number: string;
-  status: string;
-  issuedAt: Date;
-  description: string;
-  subtotal: string;
-  discount: string;
-  discountReason: string | null;
-  taxRate: string;
-  taxInclusive: boolean;
-  taxAmount: string;
-  total: string;
-  amountPaid: string;
-  balance: string;
-  gstin: string | null;
+  doc: InvoiceDocument;
   member: { name: string; code: string; mobile: string | null };
-  payments: { kind: string; amount: string; method: string; reference: string | null; receivedAt: Date }[];
 };
 
-export async function renderInvoicePdf(invoice: InvoiceForPdf, club: Letterhead, currency: string, timezone: string): Promise<Uint8Array> {
-  const pdf = await Letter.create({ title: `Invoice ${invoice.number}`, author: club.name });
+export async function renderInvoicePdf({ doc, member }: InvoiceForPdf, club: Letterhead, currency: string, timezone: string): Promise<Uint8Array> {
+  const pdf = await Letter.create({ title: `Invoice ${doc.number}`, author: club.name });
+  // The standard PDF fonts have no rupee sign.
   const money = (v: string) => formatMoney(v, currency).replace(/₹/g, "Rs. ");
   pdf.letterhead(club);
 
-  const heading = invoice.status === "void" ? "VOID INVOICE" : Number(invoice.balance) <= 0 && Number(invoice.total) > 0 ? "RECEIPT" : "INVOICE";
-  pdf.right(invoice.number, pdf.y - 14, { size: 12, font: pdf.bold });
-  pdf.right(formatDate(invoice.issuedAt, timezone), pdf.y - 28, { size: 9, color: MUTED });
-  pdf.text(heading, { size: 16, font: pdf.bold, color: ACCENT, gap: 6 });
-  pdf.text(invoice.member.name, { size: 11, font: pdf.bold });
-  pdf.text(`Member ${invoice.member.code}${invoice.member.mobile ? `   ·   ${invoice.member.mobile}` : ""}`, { size: 9, color: MUTED });
-  if (invoice.gstin) pdf.text(`GSTIN ${invoice.gstin}`, { size: 9, color: MUTED });
+  pdf.right(doc.number, pdf.y - 14, { size: 12, font: pdf.bold });
+  pdf.right(formatDate(doc.issuedAt, timezone), pdf.y - 28, { size: 9, color: MUTED });
+  pdf.text(doc.heading, { size: 16, font: pdf.bold, color: ACCENT, gap: 6 });
+  pdf.text(member.name, { size: 11, font: pdf.bold });
+  pdf.text(`Member ${member.code}${member.mobile ? `   ·   ${member.mobile}` : ""}`, { size: 9, color: MUTED });
+  if (doc.sellerGstin) pdf.text(`GSTIN ${doc.sellerGstin}${doc.placeOfSupply ? `   ·   Place of supply ${doc.placeOfSupply}` : ""}`, { size: 9, color: MUTED });
+  if (doc.dueOn) pdf.text(`Balance due by ${formatDate(doc.dueOn, "UTC")}`, { size: 9, font: pdf.bold });
   pdf.rule(18);
 
   const amountEdge = MARGIN + pdf.contentWidth;
@@ -47,36 +34,38 @@ export async function renderInvoicePdf(invoice: InvoiceForPdf, club: Letterhead,
   pdf.right("Amount", header, { size: 8.5, font: pdf.bold, color: MUTED, rightEdge: amountEdge });
   pdf.y -= 16;
   const top = pdf.y;
-  pdf.text(invoice.description, { size: 10, width: 360, gap: 3 });
-  pdf.right(money(invoice.subtotal), top - 10, { size: 10, rightEdge: amountEdge });
+  pdf.text(doc.description, { size: 10, width: 360, gap: 3 });
+  if (doc.period) pdf.text(doc.period, { size: 9, color: MUTED, width: 360, gap: 3 });
+  if (doc.sacCode) pdf.text(`SAC ${doc.sacCode}`, { size: 9, color: MUTED, width: 360, gap: 3 });
+  pdf.right(money(doc.subtotal), top - 10, { size: 10, rightEdge: amountEdge });
   pdf.y -= 4;
   pdf.rule(12);
 
-  const row = (label: string, value: string, bold = false) => {
+  for (const line of doc.lines) {
     pdf.ensure(16);
     const baseline = pdf.y - 10;
-    pdf.right(label, baseline, { size: 10, font: bold ? pdf.bold : pdf.regular, color: bold ? undefined : MUTED, rightEdge: labelEdge });
-    pdf.right(value, baseline, { size: 10, font: bold ? pdf.bold : pdf.regular, rightEdge: amountEdge });
+    const label = line.note ? `${line.label} (${line.note})` : line.label;
+    pdf.right(label, baseline, { size: 10, font: line.strong ? pdf.bold : pdf.regular, color: line.strong ? undefined : MUTED, rightEdge: labelEdge });
+    pdf.right(`${line.minus ? "- " : ""}${money(line.amount)}`, baseline, { size: 10, font: line.strong ? pdf.bold : pdf.regular, rightEdge: amountEdge });
     pdf.y -= 16;
-  };
-  row("Subtotal", money(invoice.subtotal));
-  if (Number(invoice.discount) > 0) row(`Discount${invoice.discountReason ? ` (${invoice.discountReason})` : ""}`, `- ${money(invoice.discount)}`);
-  if (Number(invoice.taxAmount) > 0) row(`Tax ${Number(invoice.taxRate)}%${invoice.taxInclusive ? " (included)" : ""}`, money(invoice.taxAmount));
-  row("Total", money(invoice.total), true);
-  row("Paid", money(invoice.amountPaid));
-  row("Balance due", money(invoice.balance), true);
+  }
+  if (doc.words) pdf.text(doc.words, { size: 9, color: MUTED, gap: 3 });
 
-  if (invoice.payments.length) {
+  if (doc.payments.length) {
     pdf.y -= 10;
     pdf.text("Payments", { size: 10, font: pdf.bold });
-    for (const p of invoice.payments) {
-      const label = `${formatDateTime(p.receivedAt, timezone)}   ${p.kind === "refund" ? "Refund" : "Paid"} by ${METHOD_LABELS[p.method] ?? p.method}${p.reference ? ` (${p.reference})` : ""}`;
+    for (const p of doc.payments) {
+      const label = `${formatDateTime(p.when, timezone)}   ${p.label}${p.by ? `   ·   ${p.by}` : ""}`;
       pdf.ensure(14);
       const baseline = pdf.y - 9;
       pdf.text(label, { size: 9, color: MUTED, gap: 3 });
-      pdf.right(`${p.kind === "refund" ? "- " : ""}${money(p.amount)}`, baseline, { size: 9, rightEdge: amountEdge });
+      pdf.right(`${p.refund ? "- " : ""}${money(p.amount)}`, baseline, { size: 9, rightEdge: amountEdge });
     }
   }
+  if (doc.voidReason) {
+    pdf.y -= 8;
+    pdf.text(`Voided: ${doc.voidReason}`, { size: 9, font: pdf.bold });
+  }
 
-  return pdf.finish(club.footerText, invoice.number);
+  return pdf.finish(club.footerText, doc.number);
 }

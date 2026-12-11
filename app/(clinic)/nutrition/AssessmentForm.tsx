@@ -69,11 +69,19 @@ export function AssessmentForm({
   const [sex, setSex] = useState(defaultSex === "male" || defaultSex === "female" ? defaultSex : "");
   const [height, setHeight] = useState(defaultHeight ? String(Number(defaultHeight)) : "");
   const [weight, setWeight] = useState("");
-  const p = preview(sex, age, Number(height), Number(weight), bmrMinAge);
+  // No age on record: asked here and saved on the member (UI-14).
+  const [typedAge, setTypedAge] = useState("");
+  const ageUsed = age ?? (Number(typedAge) > 0 ? Number(typedAge) : null);
+  const p = preview(sex, ageUsed, Number(height), Number(weight), bmrMinAge);
 
   return (
     <ActionForm action={recordAssessmentAction} refresh={false} successMessage="Assessment saved" onSuccess={(d) => router.push(`/nutrition/${d.id}`)}>
       <input type="hidden" name="memberId" value={memberId} />
+      {age === null && (
+        <Field label="Age (years)" name="ageYears" required hint="Not on the member's profile yet. Saved there too; the reference ranges depend on it.">
+          <TextInput name="ageYears" inputMode="numeric" value={typedAge} onChange={(e) => setTypedAge(e.target.value)} className="sm:w-40" />
+        </Field>
+      )}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <Field label="Date" name="assessedOn" required>
           <TextInput name="assessedOn" type="date" defaultValue={today} max={today} />
@@ -100,7 +108,7 @@ export function AssessmentForm({
         </div>
         <div className="rounded-2xl bg-zinc-50 px-4 py-3 dark:bg-zinc-800/60">
           <p className="text-xs font-medium text-zinc-500">Age used</p>
-          <p className="text-2xl font-bold text-zinc-900 dark:text-white">{age ?? "—"}</p>
+          <p className="text-2xl font-bold text-zinc-900 dark:text-white">{ageUsed ?? "—"}</p>
         </div>
       </div>
 

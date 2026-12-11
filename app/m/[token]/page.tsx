@@ -1,113 +1,79 @@
 import type { Metadata } from "next";
-import { Leaf } from "lucide-react";
 import { LiveRefresh } from "@/components/app/live-refresh";
-import { formatDate, formatTime } from "@/lib/format";
-import { and, desc, eq } from "drizzle-orm";
-import { memberConsents } from "@/lib/db/schema";
-import { autoCloseStale, openVisitFor } from "@/features/attendance/attendance.service";
-import { daysBetween, memberAlerts } from "@/features/attendance/visit-rules";
-import { displaySubscription, memberSubscriptions, settleExpired, visitSummary } from "@/features/billing/subscriptions.service";
 import { currentNotice } from "@/features/members/registration.service";
+import { memberLang } from "@/features/member/language";
+import { clubFace, memberStatus, reconsentText, registerRulesOf, requestInitial } from "@/features/member/member-page";
 import { clubByQr, withMemberPage } from "@/features/member/member-session";
-import { Card, IdentifyView, StatusView, WaitingView, type StatusData } from "./MemberViews";
+import { ChooseRememberedView, IdentifyView, StatusView, WaitingView, type JoinProps } from "./MemberViews";
+import { ClubFooter, ClubHeader, MessageCard } from "../_components/club-chrome";
 
-export const metadata: Metadata = { title: "Check in", robots: { index: false, follow: false } };
 export const dynamic = "force-dynamic";
 
-function Header({ name }: { name: string }) {
-  return (
-    <div className="mb-6 flex items-center gap-3">
-      <div className="accent-gradient flex h-12 w-12 items-center justify-center rounded-2xl shadow-lg">
-        <Leaf className="h-6 w-6 text-white" aria-hidden />
-      </div>
-      <div>
-        <p className="text-lg font-semibold text-zinc-900 dark:text-white">{name}</p>
-        <p className="text-xs text-zinc-500">Member check-in</p>
-      </div>
-    </div>
-  );
-}
-
-function Message({ title, text }: { title: string; text: string }) {
-  return (
-    <Card className="text-center">
-      <h1 className="text-xl font-semibold text-zinc-900 dark:text-white">{title}</h1>
-      <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-400">{text}</p>
-    </Card>
-  );
+export async function generateMetadata({ params }: { params: Promise<{ token: string }> }): Promise<Metadata> {
+  const { token } = await params;
+  const club = await clubByQr(token);
+  return {
+    title: club ? club.name : "Check in",
+    // Link previews (WhatsApp) show the club, not the software.
+    description: club ? `Member check-in at ${club.name}` : "Member check-in",
+    robots: { index: false, follow: false },
+    ...(club ? { manifest: `/m/${token}/manifest.webmanifest`, openGraph: { title: club.name, description: `Member check-in at ${club.name}` } } : {}),
+  };
 }
 
 export default async function MemberPage({ params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
   const club = await clubByQr(token);
-  if (!club) return <Message title="Link not recognised" text="Please scan the QR code at the club again." />;
-  if (!club.open) return <Message title={club.name} text="Online check-in is not available right now. Please see reception." />;
+  if (!club) {
+    // An unknown token is almost always an old poster after the QR code was replaced (MB-21).
+    const { t } = await memberLang();
+    return <MessageCard title={t.qrOldTitle} text={t.qrOldText} />;
+  }
+  if (!club.open) {
+    const { t } = await memberLang();
+    return <MessageCard title={club.name} text={t.notOpenText} />;
+  }
 
-  const view = await withMemberPage(club, async (tx, { club: info, rules, today }, who) => {
-    const registerRules = { ageRequired: rules["registration.ageRequired"], weightRequired: rules["registration.weightRequired"], siteCode: rules["registration.requireSiteCode"] };
+  const page = await withMemberPage(club, async (tx, scope, who) => {
+    const { lang, t } = await memberLang(who.kind === "member" ? who.member.language : null);
+    const face = await clubFace(tx, scope);
+    const join: JoinProps = { qrToken: token, rules: registerRulesOf(scope.rules), notice: await currentNotice(tx, scope.club.id, scope.rules), t, lang, today: scope.today };
     if (who.kind === "member") {
-      await autoCloseStale(tx, { rules, today, timeZone: info.timezone });
-      await settleExpired(tx, who.member.id, today, rules);
-      const subs = await memberSubscriptions(tx, who.member.id);
-      const current = displaySubscription(subs, today);
-      const open = await openVisitFor(tx, who.member.id);
-      let reconsentText: string | null = null;
-      if (rules["registration.reconsent"]) {
-        const notice = await currentNotice(tx, info.id, rules);
-        const [latest] = await tx
-          .select({ version: memberConsents.noticeVersion })
-          .from(memberConsents)
-          .where(and(eq(memberConsents.memberId, who.member.id), eq(memberConsents.purpose, "data_collection"), eq(memberConsents.granted, true)))
-          .orderBy(desc(memberConsents.createdAt))
-          .limit(1);
-        if (!latest || latest.version < notice.version) reconsentText = notice.text;
-      }
-      const running = current && current.status === "active" && (!current.endsOn || current.endsOn >= today);
-      const status: StatusData = {
-        firstName: who.member.fullName.split(" ")[0],
-        memberCode: who.member.memberCode,
-        inside: Boolean(open),
-        insideSince: open ? formatTime(open.checkInAt, info.timezone) : null,
-        packageName: running ? ((current.planSnapshot as { name?: string }).name ?? "Package") : null,
-        visitsLeft: running ? visitSummary(subs, today).remaining : null,
-        validUntil: running && current.endsOn ? formatDate(current.endsOn, info.timezone) : null,
-        startsOn: running && current.startsOn && current.startsOn > today ? formatDate(current.startsOn, info.timezone) : null,
-        alerts: memberAlerts({ sub: running ? current : null, today, expiryDays: rules["alerts.expiryDays"], lowVisits: rules["alerts.lowVisits"], daysUntil: (d) => daysBetween(today, d) })
-          .filter((a) => a.kind !== "no_package")
-          .map((a) => a.text),
-        requireCode: rules["checkin.requireCode"],
-        reconsentText,
-      };
-      return { kind: "status" as const, clubName: info.displayName, status };
+      const status = await memberStatus(tx, scope, who.member, {
+        t,
+        via: who.via,
+        family: who.family,
+        reconsentText: await reconsentText(tx, scope.club.id, who.member.id, scope.rules),
+        whatsapp: face.whatsapp,
+      });
+      return { face, lang, t, join, view: { kind: "status" as const, status } };
     }
-    const notice = await currentNotice(tx, info.id, rules);
+    if (who.kind === "choose") {
+      return { face, lang, t, join, view: { kind: "choose" as const, options: who.options.map((m) => ({ id: m.id, name: m.fullName.split(" ")[0], code: m.memberCode })) } };
+    }
     if (who.kind === "request") {
       const r = who.request;
       return {
-        kind: "request" as const,
-        clubName: info.displayName,
-        name: r.fullName.split(" ")[0],
-        status: r.status,
-        note: r.correctionNote,
-        reason: r.decisionReason,
-        rules: registerRules,
-        notice,
-        mobile: r.mobile,
-        initial: { fullName: r.fullName, age: r.age, weightKg: r.weightKg, heightCm: r.heightCm, sex: r.sex, email: r.email },
+        face,
+        lang,
+        t,
+        join,
+        view: { kind: "request" as const, name: r.fullName.split(" ")[0], status: r.status, note: r.correctionNote, reason: r.decisionReason, mobile: r.mobile, initial: requestInitial(r) },
       };
     }
-    return { kind: "identify" as const, clubName: info.displayName, rules: registerRules, notice };
+    return { face, lang, t, join, view: { kind: "identify" as const } };
   });
 
+  const { face, lang, t, join, view } = page;
   return (
-    <>
-      <Header name={view.clubName} />
+    <div lang={lang}>
+      <ClubHeader face={face} subtitle={view.kind === "identify" ? t.welcomeTitle : t.memberCheckIn} lang={lang} t={t} qrToken={token} />
       {view.kind !== "identify" && <LiveRefresh src={`/api/live/member/${token}`} fallbackSeconds={20} />}
-      {view.kind === "status" && <StatusView qrToken={token} status={view.status} />}
-      {view.kind === "request" && (
-        <WaitingView qrToken={token} name={view.name} status={view.status} note={view.note} reason={view.reason} rules={view.rules} notice={view.notice} initial={view.initial} mobile={view.mobile} />
-      )}
-      {view.kind === "identify" && <IdentifyView qrToken={token} rules={view.rules} notice={view.notice} />}
-    </>
+      {view.kind === "status" && <StatusView status={view.status} join={join} clubName={face.name} />}
+      {view.kind === "choose" && <ChooseRememberedView qrToken={token} options={view.options} join={join} />}
+      {view.kind === "request" && <WaitingView join={join} name={view.name} status={view.status} note={view.note} reason={view.reason} initial={view.initial} mobile={view.mobile} />}
+      {view.kind === "identify" && <IdentifyView join={join} />}
+      <ClubFooter face={face} t={t} />
+    </div>
   );
 }

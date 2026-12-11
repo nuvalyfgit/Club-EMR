@@ -16,11 +16,16 @@ export const PERMISSIONS = {
   // Members
   "members:read": { label: "View members", group: "Members", adjustable: true },
   "members:write": { label: "Add and edit members", group: "Members", adjustable: true },
+  "members:body": { label: "Update a member's age, height and weight", group: "Members", adjustable: true },
+  "members:status": { label: "Block, deactivate or merge members", group: "Members", adjustable: true },
+  "members:privacy": { label: "Erase a member's personal data or download it", group: "Members", adjustable: true },
   "registrations:review": { label: "Approve, reject or return registration requests", group: "Members", adjustable: true },
 
   // Attendance
   "attendance:read": { label: "View who is in the club and visit history", group: "Attendance", adjustable: true },
   "attendance:manage": { label: "Check members in and out", group: "Attendance", adjustable: true },
+  "attendance:free_trial": { label: "Give free trial visits (within the club's limit)", group: "Attendance", adjustable: true },
+  "attendance:override": { label: "Undo late check-ins and reverse closed visits", group: "Attendance", adjustable: true },
   "checkin:display": { label: "Show the check-in code screen", group: "Attendance", adjustable: true },
 
   // Billing
@@ -28,6 +33,7 @@ export const PERMISSIONS = {
   "billing:manage": { label: "Sell packages, raise invoices and take payments", group: "Billing", adjustable: true },
   "billing:discount": { label: "Give discounts above the club limit", group: "Billing", adjustable: true },
   "billing:void": { label: "Void invoices and record refunds", group: "Billing", adjustable: true },
+  "packages:adjust": { label: "Adjust visits, put on hold, extend, cancel or change packages", group: "Billing", adjustable: true },
 
   // Nutrition
   "nutrition:read": { label: "View nutrition assessments and reports", group: "Nutrition", module: "nutrition", adjustable: true },

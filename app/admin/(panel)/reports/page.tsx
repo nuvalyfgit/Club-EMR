@@ -16,6 +16,8 @@ import { eachDay, parsePeriod } from "@/features/reports/period";
 import { forecast, packageSales, periodTotals, revenueByDay, visitsByDay } from "@/features/reports/reports.service";
 import { selectedClubs } from "@/features/admin/club-selection";
 import { forEachClub } from "@/features/admin/page-data";
+import { weekStartOf } from "@/features/admin/week";
+import { formatByCurrency } from "@/features/admin/money-by-currency";
 
 export const metadata = { title: "Reports" };
 
@@ -26,7 +28,8 @@ export default async function AdminReportsPage({ searchParams }: { searchParams:
   const clubs = await selectedClubs(ctx, params.clubs);
 
   const rows = await forEachClub(ctx, clubs, async (tx, { club, rules, today }) => {
-    const period = parsePeriod(params, today);
+    // "This week" starts on the club's own week start (rule alerts.weekStartsOn).
+    const period = params.week === "1" ? { from: weekStartOf(today, rules["alerts.weekStartsOn"]), to: today, preset: "custom" as const } : parsePeriod(params, today);
     const range = dayRange(period.from, period.to, club.timezone);
     return {
       period,
@@ -35,7 +38,8 @@ export default async function AdminReportsPage({ searchParams }: { searchParams:
       visits: await visitsByDay(tx, range, club.timezone),
       revenue: await revenueByDay(tx, range, club.timezone),
       sales: await packageSales(tx, range),
-      forecast: await forecast(tx, today, club.timezone, rules),
+      // The forecast only for clubs that show it (rule alerts.forecast).
+      forecast: rules["alerts.forecast"] ? await forecast(tx, today, club.timezone, rules) : null,
     };
   });
 
@@ -43,10 +47,13 @@ export default async function AdminReportsPage({ searchParams }: { searchParams:
   const period = rows[0]?.data.period ?? parsePeriod(params, today);
   const tz = rows[0]?.scope.club.timezone ?? "Asia/Kolkata";
   const currency = rows[0]?.scope.club.currency ?? "INR";
-  const money = (v: string) => formatMoney(v, currency);
+  const mixedCurrency = new Set(rows.map((r) => r.scope.club.currency)).size > 1;
+  // Totals are kept per currency; never added across currencies (AD-13).
+  const moneyAcross = (pick: (r: (typeof rows)[number]) => string) => formatByCurrency(rows.map((r) => ({ currency: r.scope.club.currency, amount: pick(r) })), currency);
+  const symbol = mixedCurrency ? "" : formatMoney("0", currency).replace(/[\d.,\s]/g, "");
+  const withForecast = rows.filter((r) => r.data.forecast);
   const days = eachDay(period.from, period.to);
   const label = (d: string) => formatDate(d, tz).replace(/ \d{4}$/, "");
-  const sumMoney = (pick: (r: (typeof rows)[number]) => string) => fromMinor(rows.reduce((n, r) => n + toMinor(pick(r)), 0));
   const sumInt = (pick: (r: (typeof rows)[number]) => number) => rows.reduce((n, r) => n + pick(r), 0);
 
   // Per-club series (stacked) when several clubs are selected.
@@ -57,12 +64,13 @@ export default async function AdminReportsPage({ searchParams }: { searchParams:
   const visitData = days.map((d) => Object.fromEntries([["day", label(d)], ...visitMaps.map((m, i) => [seriesKey(i), m.get(d) ?? 0])]));
   const revData = days.map((d) => Object.fromEntries([["day", label(d)], ...revMaps.map((m, i) => [seriesKey(i), m.get(d) ?? 0])]));
 
-  const sales = new Map<string, { name: string; sold: number; value: number }>();
+  const sales = new Map<string, { key: string; name: string; sold: number; value: number; currency: string }>();
   for (const r of rows) for (const s of r.data.sales) {
-    const hit = sales.get(s.name) ?? { name: s.name, sold: 0, value: 0 };
+    const key = `${s.name}|${r.scope.club.currency}`;
+    const hit = sales.get(key) ?? { key, name: s.name, sold: 0, value: 0, currency: r.scope.club.currency };
     hit.sold += Number(s.sold);
     hit.value += toMinor(s.value);
-    sales.set(s.name, hit);
+    sales.set(key, hit);
   }
   const qs = params.clubs ? `&clubs=${encodeURIComponent(params.clubs)}` : "";
 
@@ -76,10 +84,13 @@ export default async function AdminReportsPage({ searchParams }: { searchParams:
         actions={
           <div className="flex flex-wrap items-center gap-2">
             {(["7", "30", "90"] as const).map((d) => (
-              <Link key={d} href={`/admin/reports?days=${d}${qs}`} className={buttonClass(period.preset === d ? "primary" : "secondary", "sm")}>
+              <Link key={d} href={`/admin/reports?days=${d}${qs}`} className={buttonClass(params.week !== "1" && period.preset === d ? "primary" : "secondary", "sm")}>
                 {d} days
               </Link>
             ))}
+            <Link href={`/admin/reports?week=1${qs}`} className={buttonClass(params.week === "1" ? "primary" : "secondary", "sm")}>
+              This week
+            </Link>
             <form className="flex items-center gap-2">
               {params.clubs && <input type="hidden" name="clubs" value={params.clubs} />}
               <input type="date" name="from" defaultValue={period.from} max={today} aria-label="From" className={cn(inputClass, "h-9 w-36")} />
@@ -95,8 +106,15 @@ export default async function AdminReportsPage({ searchParams }: { searchParams:
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard label="Visits" value={sumInt((r) => r.data.totals.visits).toLocaleString()} icon={Users} />
         <StatCard label="New members" value={sumInt((r) => r.data.totals.newMembers)} icon={UserPlus} />
-        <StatCard label="Collected" value={money(sumMoney((r) => r.data.totals.collected))} icon={Wallet} hint={toMinor(sumMoney((r) => r.data.totals.due)) > 0 ? `${money(sumMoney((r) => r.data.totals.due))} still due` : undefined} />
-        <StatCard label="Expected renewals (4 weeks)" value={money(sumMoney((r) => fromMinor(r.data.forecast.weeks.reduce((n, w) => n + toMinor(w.expectedRevenue), 0))))} icon={TrendingUp} hint="Estimate from recent renewal rates" />
+        <StatCard label="Collected" value={moneyAcross((r) => r.data.totals.collected)} icon={Wallet} hint={rows.some((r) => toMinor(r.data.totals.due) > 0) ? `${moneyAcross((r) => r.data.totals.due)} still due` : undefined} />
+        {withForecast.length > 0 && (
+          <StatCard
+            label="Expected renewals (4 weeks)"
+            value={formatByCurrency(withForecast.map((r) => ({ currency: r.scope.club.currency, amount: fromMinor(r.data.forecast!.weeks.reduce((n, w) => n + toMinor(w.expectedRevenue), 0)) })), currency)}
+            icon={TrendingUp}
+            hint={withForecast.length < rows.length ? `Estimate for ${withForecast.length} of ${rows.length} clubs (the others hide the forecast)` : "Estimate from recent renewal rates"}
+          />
+        )}
       </div>
 
       <div className="grid gap-8 lg:grid-cols-2">
@@ -104,7 +122,7 @@ export default async function AdminReportsPage({ searchParams }: { searchParams:
           <BarChartPanel data={visitData} xKey="day" bars={bars} stacked={rows.length > 1} />
         </Panel>
         <Panel title="Money collected per day">
-          <BarChartPanel data={revData} xKey="day" bars={bars} stacked={rows.length > 1} valuePrefix="₹" />
+          <BarChartPanel data={revData} xKey="day" bars={bars} stacked={rows.length > 1} valuePrefix={symbol} />
         </Panel>
       </div>
 
@@ -112,14 +130,15 @@ export default async function AdminReportsPage({ searchParams }: { searchParams:
         <DataTable
           rows={rows}
           rowKey={(r) => r.club.id}
+          empty={<p className="text-sm text-zinc-500">No clubs to compare.</p>}
           columns={[
             { key: "club", header: "Club", cell: (r) => <span className="font-medium text-zinc-900 dark:text-zinc-100">{r.scope.club.displayName}</span> },
             { key: "visits", header: "Visits", align: "right", cell: (r) => r.data.totals.visits.toLocaleString() },
             { key: "members", header: "Members visited", align: "right", hideOnMobile: true, cell: (r) => r.data.totals.activeMembers },
             { key: "new", header: "New", align: "right", cell: (r) => r.data.totals.newMembers },
-            { key: "collected", header: "Collected", align: "right", cell: (r) => money(r.data.totals.collected) },
-            { key: "due", header: "Due", align: "right", hideOnMobile: true, cell: (r) => money(r.data.totals.due) },
-            { key: "renewal", header: "Renewal rate", align: "right", hideOnMobile: true, cell: (r) => `${Math.round(r.data.forecast.renewalRate * 100)}%` },
+            { key: "collected", header: "Collected", align: "right", cell: (r) => formatMoney(r.data.totals.collected, r.scope.club.currency) },
+            { key: "due", header: "Due", align: "right", cell: (r) => formatMoney(r.data.totals.due, r.scope.club.currency) },
+            { key: "renewal", header: "Renewal rate", align: "right", hideOnMobile: true, cell: (r) => (r.data.forecast ? `${Math.round(r.data.forecast.renewalRate * 100)}%` : <span className="text-zinc-400">—</span>) },
           ]}
         />
       </Panel>
@@ -127,12 +146,12 @@ export default async function AdminReportsPage({ searchParams }: { searchParams:
       <Panel flush title="Packages sold">
         <DataTable
           rows={[...sales.values()].sort((a, b) => b.value - a.value)}
-          rowKey={(s) => s.name}
+          rowKey={(s) => s.key}
           empty={<p className="p-8 text-center text-sm text-zinc-500">No packages sold in this period.</p>}
           columns={[
             { key: "n", header: "Package", cell: (s) => s.name },
             { key: "c", header: "Sold", align: "right", cell: (s) => s.sold },
-            { key: "v", header: "Value", align: "right", cell: (s) => money(fromMinor(s.value)) },
+            { key: "v", header: "Value", align: "right", cell: (s) => formatMoney(fromMinor(s.value), s.currency) },
           ]}
         />
       </Panel>

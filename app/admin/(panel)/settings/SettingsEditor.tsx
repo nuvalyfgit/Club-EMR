@@ -5,7 +5,7 @@
 // only the rules you touch change, the same way in every club, after a review.
 import { useRouter } from "next/navigation";
 import { useMemo, useState, useTransition } from "react";
-import { AlertCircle, Loader2, RotateCcw } from "lucide-react";
+import { AlertCircle, AlertTriangle, Loader2, Lock, RotateCcw } from "lucide-react";
 import { toast } from "sonner";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { buttonClass } from "@/components/app/buttons";
@@ -14,6 +14,7 @@ import { StatusBadge } from "@/components/app/status-badge";
 import { cn } from "@/lib/utils";
 import { formatRuleValue, RULE_SECTIONS, RULES, type RuleDef, type RuleKey, type RuleSection } from "@/lib/club-rules/registry";
 import { saveClubRulesAction, saveOrgRulesAction } from "@/features/admin/org-admin.actions";
+import { useUnsavedChangesWarning } from "@/components/admin/unsaved-changes";
 
 export type RuleState = {
   key: RuleKey;
@@ -23,6 +24,8 @@ export type RuleState = {
   own: boolean[];
   /** What a reset falls back to, per club (org default, or the NuvaLyf default). */
   fallback: unknown[];
+  /** Org mode: how many clubs have no value of their own, so follow this default. */
+  followers?: number;
 };
 
 type Props = {
@@ -30,6 +33,10 @@ type Props = {
   clubs: { id: string; name: string }[];
   rules: RuleState[];
   canEdit: boolean;
+  /** Every club in the organisation (org mode: what a default can reach). */
+  clubTotal?: number;
+  /** Rules this admin may see but not change (owner-only rules for other admins). */
+  lockedKeys?: string[];
 };
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
@@ -114,7 +121,7 @@ function Control({ def, name, value, mixed, onChange, disabled }: { def: RuleDef
   }
 }
 
-export function SettingsEditor({ mode, clubs, rules, canEdit }: Props) {
+export function SettingsEditor({ mode, clubs, rules, canEdit, clubTotal = 0, lockedKeys = [] }: Props) {
   const router = useRouter();
   const [, startTransition] = useTransition();
   const [section, setSection] = useState<RuleSection>("registration");
@@ -125,10 +132,19 @@ export function SettingsEditor({ mode, clubs, rules, canEdit }: Props) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [warnings, setWarnings] = useState<string[]>([]);
+  const [confirmed, setConfirmed] = useState(false);
 
   const byKey = useMemo(() => new Map(rules.map((r) => [r.key, r])), [rules]);
   const changeCount = Object.keys(edits).length + resets.size;
   const target = mode === "org" ? "the organisation defaults" : clubs.length === 1 ? clubs[0].name : `${clubs.length} clubs`;
+  useUnsavedChangesWarning(changeCount > 0);
+  const locked = useMemo(() => new Set(lockedKeys), [lockedKeys]);
+  const changedKeys = [...Object.keys(edits), ...resets] as RuleKey[];
+  // Org mode: the most clubs any one of these changes reaches.
+  const reach = mode === "org" ? Math.max(0, ...changedKeys.map((k) => byKey.get(k)?.followers ?? 0)) : clubs.length;
+  /** A change reaching several clubs needs an explicit tick (BP-15). */
+  const needsConfirm = reach > 1;
 
   function edit(key: RuleKey, value: unknown) {
     const state = byKey.get(key)!;
@@ -166,6 +182,8 @@ export function SettingsEditor({ mode, clubs, rules, canEdit }: Props) {
       return;
     }
     toast.success(`Saved for ${target}`);
+    const data = result.data as { warnings?: string[] } | undefined;
+    setWarnings(data?.warnings ?? []);
     setReviewing(false);
     discard();
     startTransition(() => router.refresh());
@@ -211,6 +229,19 @@ export function SettingsEditor({ mode, clubs, rules, canEdit }: Props) {
       <div className="space-y-4 pb-24">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="text-sm text-zinc-500">{RULE_SECTIONS.find((s) => s.key === section)?.description}</p>
+          {warnings.length > 0 && (
+            <div role="status" className="w-full rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-300">
+              <p className="flex items-center gap-2 font-medium">
+                <AlertTriangle className="h-4 w-4" aria-hidden /> Saved. Worth a second look:
+              </p>
+              <ul className="mt-1.5 list-disc space-y-0.5 pl-6">
+                {warnings.map((w) => (
+                  <li key={w}>{w}</li>
+                ))}
+              </ul>
+              <button type="button" onClick={() => setWarnings([])} className="mt-2 text-xs font-medium underline">Dismiss</button>
+            </div>
+          )}
           <label className="flex items-center gap-2 text-xs text-zinc-500 lg:hidden">
             <input type="checkbox" checked={advanced} onChange={(e) => setAdvanced(e.target.checked)} className="h-4 w-4 accent-(--accent-solid)" />
             Advanced
@@ -224,13 +255,20 @@ export function SettingsEditor({ mode, clubs, rules, canEdit }: Props) {
             const mixed = !edited && !isReset && r.values.some((v) => !same(v, r.values[0]));
             const shown = edited ? edits[r.key] : isReset ? r.fallback[0] : r.values[0];
             const ownCount = r.own.filter(Boolean).length;
-            const resettable = !isReset && (ownCount > 0 || edited);
+            const isLocked = locked.has(r.key);
+            const resettable = !isLocked && !isReset && (ownCount > 0 || edited);
             return (
               <div key={r.key} className={cn("grid gap-3 px-5 py-4 sm:grid-cols-[1fr_auto] sm:items-start", (edited || isReset) && "bg-(--accent-soft)/40")}>
                 <div className="min-w-0 space-y-1">
                   <p className="flex flex-wrap items-center gap-2 text-sm font-medium text-zinc-900 dark:text-zinc-100">
                     {def.label}
                     {def.advanced && <StatusBadge>Advanced</StatusBadge>}
+                    {isLocked && (
+                      <StatusBadge>
+                        <Lock className="mr-1 inline h-3 w-3" aria-hidden />
+                        Owner only
+                      </StatusBadge>
+                    )}
                     {mixed && <StatusBadge tone="warning">Mixed</StatusBadge>}
                     {edited && <StatusBadge tone="accent">Changed</StatusBadge>}
                     {isReset && <StatusBadge tone="accent">{mode === "org" ? "Back to NuvaLyf default" : "Back to organisation default"}</StatusBadge>}
@@ -252,13 +290,13 @@ export function SettingsEditor({ mode, clubs, rules, canEdit }: Props) {
                   {!mixed && !edited && !isReset && (
                     <p className="text-xs text-zinc-400">
                       {mode === "org"
-                        ? ownCount ? "Set by your organisation" : "NuvaLyf default"
+                        ? `${ownCount ? "Set by your organisation" : "NuvaLyf default"}${r.followers !== undefined ? ` · used by ${r.followers} of ${clubTotal} club${clubTotal === 1 ? "" : "s"}` : ""}`
                         : ownCount === 0 ? "Organisation default" : ownCount === clubs.length ? (clubs.length === 1 ? "Club's own setting" : "Each club's own setting") : `Own setting in ${ownCount} of ${clubs.length} clubs`}
                     </p>
                   )}
                   {fieldErrors[r.key] && <p className="text-xs font-medium text-red-600">{fieldErrors[r.key]}</p>}
                   <div className="pt-2">
-                    <Control def={def} name={r.key} value={shown} mixed={mixed} onChange={(v) => edit(r.key, v)} disabled={!canEdit || pending} />
+                    <Control def={def} name={r.key} value={shown} mixed={mixed} onChange={(v) => edit(r.key, v)} disabled={!canEdit || pending || isLocked} />
                   </div>
                 </div>
                 {canEdit && resettable && (
@@ -281,7 +319,7 @@ export function SettingsEditor({ mode, clubs, rules, canEdit }: Props) {
             </p>
             <div className="flex gap-2">
               <button type="button" onClick={discard} className={buttonClass("ghost", "md")}>Discard</button>
-              <button type="button" onClick={() => { setError(null); setReviewing(true); }} className={buttonClass("primary", "md")}>Review changes</button>
+              <button type="button" onClick={() => { setError(null); setConfirmed(false); setReviewing(true); }} className={buttonClass("primary", "md")}>Review changes</button>
             </div>
           </div>
         </div>
@@ -323,9 +361,19 @@ export function SettingsEditor({ mode, clubs, rules, canEdit }: Props) {
             })}
           </ul>
           {mode === "clubs" && clubs.length > 1 && <p className="text-xs text-zinc-500">Clubs: {clubs.map((c) => c.name).join(", ")}</p>}
+          {needsConfirm && (
+            <label className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+              <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} className="mt-0.5 h-4 w-4 accent-(--accent-solid)" />
+              <span>
+                {mode === "org"
+                  ? `I understand this changes how up to ${reach} club${reach === 1 ? "" : "s"} work today (every club without its own value).`
+                  : `I understand this changes all ${reach} clubs at once.`}
+              </span>
+            </label>
+          )}
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setReviewing(false)} disabled={pending} className={buttonClass("ghost", "md")}>Back</button>
-            <button type="button" onClick={apply} disabled={pending} className={buttonClass("primary", "md")}>
+            <button type="button" onClick={apply} disabled={pending || (needsConfirm && !confirmed)} className={buttonClass("primary", "md")}>
               {pending && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}
               {mode === "org" ? "Save defaults" : clubs.length > 1 ? `Apply to ${clubs.length} clubs` : "Save"}
             </button>

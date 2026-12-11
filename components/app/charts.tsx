@@ -55,22 +55,33 @@ export function BarChartPanel({
   );
 }
 
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** "2026-10-28" → "28 Oct": short enough for a phone-width axis. Other labels pass through. */
+function shortDate(value: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value));
+  return m ? `${Number(m[3])} ${MONTHS[Number(m[2]) - 1]}` : String(value);
+}
+
 /** One value over time, with its reference range as a band behind the line. */
 export function TrendChart({ data, label, unit, low, high, height = 200 }: { data: { date: string; value: number }[]; label: string; unit: string | null; low: number | null; high: number | null; height?: number }) {
   const values = [...data.map((d) => d.value), ...(low !== null ? [low] : []), ...(high !== null ? [high] : [])];
   const spread = Math.max(...values) - Math.min(...values) || Math.abs(values[0]) || 1;
-  const domain: [number, number] = [Math.min(...values) - spread * 0.1, Math.max(...values) + spread * 0.1];
+  // Round the ends so the axis reads 80, 82, 84 rather than 80.48, 82.48.
+  const step = spread >= 5 ? 1 : 0.1;
+  const domain: [number, number] = [Math.floor((Math.min(...values) - spread * 0.1) / step) * step, Math.ceil((Math.max(...values) + spread * 0.1) / step) * step];
   return (
     <div style={{ height }} className="w-full text-xs">
       <ResponsiveContainer width="100%" height="100%">
-        <LineChart data={data} margin={{ top: 8, right: 12, bottom: 0, left: -12 }}>
+        <LineChart data={data} margin={{ top: 8, right: 12, bottom: 0, left: 0 }}>
           {low !== null && high !== null && <ReferenceArea y1={low} y2={high} fill="var(--color-emerald-500)" fillOpacity={0.1} stroke="none" />}
           <CartesianGrid vertical={false} stroke="currentColor" strokeOpacity={0.08} />
-          <XAxis dataKey="date" tickLine={false} axisLine={false} tick={{ fill: "currentColor", opacity: 0.6 }} minTickGap={24} />
-          <YAxis domain={domain} tickLine={false} axisLine={false} tick={{ fill: "currentColor", opacity: 0.6 }} tickFormatter={(v: number) => String(Math.round(v * 100) / 100)} width={56} />
+          <XAxis dataKey="date" tickLine={false} axisLine={false} tick={{ fill: "currentColor", opacity: 0.6 }} tickFormatter={shortDate} tickMargin={8} minTickGap={24} />
+          <YAxis domain={domain} allowDecimals={step < 1} tickCount={5} tickLine={false} axisLine={false} tick={{ fill: "currentColor", opacity: 0.6 }} tickFormatter={(v: number) => String(Math.round(v * 10) / 10)} width={44} />
           <Tooltip
             cursor={{ stroke: "currentColor", strokeOpacity: 0.2 }}
             contentStyle={{ borderRadius: 12, border: "1px solid rgb(228 228 231)", fontSize: 12 }}
+            labelFormatter={(value) => shortDate(String(value))}
             formatter={(value) => [`${value}${unit ? ` ${unit}` : ""}`, label]}
           />
           <Line type="monotone" dataKey="value" name={label} stroke="var(--accent-solid)" strokeWidth={2} dot={{ r: 4, fill: "var(--accent-solid)", strokeWidth: 2, stroke: "var(--background, white)" }} activeDot={{ r: 5 }} isAnimationActive={false} />

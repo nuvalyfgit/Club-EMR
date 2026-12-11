@@ -2,7 +2,8 @@
 // Node-only, so they live in instrumentation-node.ts and load only there.
 export async function register() {
   if (process.env.NEXT_RUNTIME === "nodejs") {
-    const { checkProtections } = await import("./instrumentation-node");
+    const { checkProtections, startJobs } = await import("./instrumentation-node");
     await checkProtections();
+    await startJobs();
   }
 }

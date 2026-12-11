@@ -3,7 +3,7 @@ import "server-only";
 // Nutrition assessments: measurements, BMI and BMR, categories from the
 // club's reference ranges (frozen into each assessment), corrections with
 // history, and share links for the member.
-import { and, asc, desc, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, ilike, isNull, or, sql } from "drizzle-orm";
 import type { Tx } from "@/lib/db";
 import { assessmentCorrections, memberConsents, members, nutritionAssessments, nutritionReferenceRanges, reportShares, subscriptions } from "@/lib/db/schema";
 import type { RuleValues } from "@/lib/club-rules/registry";
@@ -12,6 +12,7 @@ import { notifyLive } from "@/lib/live";
 import { newToken } from "@/lib/member-link";
 import { addDaysToDateString } from "@/lib/time";
 import { ageToday } from "@/features/members/member-rules";
+import { assessmentNotice } from "@/features/members/registration.service";
 import { bmi, buildIndicators, mifflinStJeor, type MeasurementKey, type ReferenceRange } from "./nutrition-rules";
 
 export type Assessment = typeof nutritionAssessments.$inferSelect;
@@ -105,6 +106,8 @@ export async function recordAssessment(
     observations?: string;
     recommendations?: string;
     consentNow: boolean;
+    /** The member's age, when it is not on record yet (asked on the form, UI-14). */
+    ageYears?: number;
     actorId: string;
     rules: RuleValues;
     today: string;
@@ -112,8 +115,13 @@ export async function recordAssessment(
 ) {
   const [member] = await tx.select().from(members).where(eq(members.id, input.memberId)).for("update").limit(1);
   if (!member) throw new AppError("Member not found.");
-  const age = ageToday({ age: member.age, ageRecordedOn: member.ageRecordedOn, dateOfBirth: member.dateOfBirth }, input.assessedOn);
-  if (age === null) throw new AppError("Add the member's age or date of birth before an assessment.");
+  let age = ageToday({ age: member.age, ageRecordedOn: member.ageRecordedOn, dateOfBirth: member.dateOfBirth }, input.assessedOn);
+  if (age === null && input.ageYears) {
+    // First time the age is known: keep it on the member too.
+    age = input.ageYears;
+    await tx.update(members).set({ age: input.ageYears, ageRecordedOn: input.assessedOn, updatedAt: new Date() }).where(eq(members.id, member.id));
+  }
+  if (age === null) throw new AppError("Enter the member's age: the reference ranges depend on it.", { ageYears: "Enter the age" });
 
   const [consent] = await tx
     .select()
@@ -121,9 +129,11 @@ export async function recordAssessment(
     .where(and(eq(memberConsents.memberId, member.id), eq(memberConsents.purpose, "assessment")))
     .orderBy(desc(memberConsents.createdAt))
     .limit(1);
-  if (!consent?.granted) {
-    if (!input.consentNow) throw new AppError("The member must agree to the assessment before measurements are recorded.");
-    await tx.insert(memberConsents).values({ clinicId: input.clinicId, memberId: member.id, purpose: "assessment", noticeVersion: 1, granted: true, source: "reception", recordedBy: input.actorId });
+  // Consent to the current notice (SC-5): a changed notice is agreed to again.
+  const notice = await assessmentNotice(tx, input.clinicId, input.rules);
+  if (!consent?.granted || consent.noticeVersion < notice.version) {
+    if (!input.consentNow) throw new AppError("The member must agree to the assessment notice before measurements are recorded.", { consentNow: "The member's agreement is needed" });
+    await tx.insert(memberConsents).values({ clinicId: input.clinicId, memberId: member.id, purpose: "assessment", noticeVersion: notice.version, granted: true, source: "reception", recordedBy: input.actorId });
   }
 
   let subscriptionId: string | null = null;
@@ -138,6 +148,8 @@ export async function recordAssessment(
     if (sub) {
       await tx.update(subscriptions).set({ assessmentsUsed: sql`${subscriptions.assessmentsUsed} + 1`, updatedAt: new Date() }).where(eq(subscriptions.id, sub.id));
       subscriptionId = sub.id;
+    } else if (input.rules["nutrition.creditRequired"]) {
+      throw new AppError("No included assessments left. Sell a package that includes assessments first.");
     }
   }
 
@@ -166,12 +178,56 @@ export async function recordAssessment(
       assessedBy: input.actorId,
     })
     .returning();
-  await tx
-    .update(members)
-    .set({ nextAssessmentOn, weightKg: input.measurements.weightKg.toFixed(1), heightCm: input.measurements.heightCm.toFixed(1), sex: member.sex ?? input.sex, updatedAt: new Date() })
-    .where(eq(members.id, member.id));
+  // Only the latest assessment sets the member's current weight and next due date:
+  // a backdated one must not overwrite newer values (UI-14).
+  const [newer] = await tx
+    .select({ id: nutritionAssessments.id })
+    .from(nutritionAssessments)
+    .where(and(eq(nutritionAssessments.memberId, member.id), isNull(nutritionAssessments.voidedAt), sql`${nutritionAssessments.assessedOn} > ${input.assessedOn}`))
+    .limit(1);
+  if (!newer) {
+    await tx
+      .update(members)
+      .set({ nextAssessmentOn, weightKg: input.measurements.weightKg.toFixed(1), heightCm: input.measurements.heightCm.toFixed(1), sex: member.sex ?? input.sex, updatedAt: new Date() })
+      .where(eq(members.id, member.id));
+  } else if (!member.sex) {
+    await tx.update(members).set({ sex: input.sex, updatedAt: new Date() }).where(eq(members.id, member.id));
+  }
   await notifyLive(tx, { c: input.clinicId, k: "assessment", m: member.id });
   return row;
+}
+
+/**
+ * Voids an assessment recorded for the wrong member or date (UI-14). It stays on
+ * record, leaves reports and progress, gives back an included assessment it
+ * used, withdraws its share links, and the member's current values fall back to
+ * the latest assessment left.
+ */
+export async function voidAssessment(tx: Tx, input: { assessmentId: string; reason: string; actorId: string }) {
+  const [a] = await tx.select().from(nutritionAssessments).where(eq(nutritionAssessments.id, input.assessmentId)).for("update").limit(1);
+  if (!a) throw new AppError("Assessment not found.");
+  if (a.voidedAt) throw new AppError("This assessment is already void.");
+  const now = new Date();
+  await tx.update(nutritionAssessments).set({ voidedAt: now, voidedBy: input.actorId, voidReason: input.reason, updatedAt: now }).where(eq(nutritionAssessments.id, a.id));
+  if (a.subscriptionId) {
+    await tx
+      .update(subscriptions)
+      .set({ assessmentsUsed: sql`greatest(${subscriptions.assessmentsUsed} - 1, 0)`, updatedAt: now })
+      .where(eq(subscriptions.id, a.subscriptionId));
+  }
+  await tx.update(reportShares).set({ revokedAt: now, revokedBy: input.actorId }).where(and(eq(reportShares.assessmentId, a.id), isNull(reportShares.revokedAt)));
+  const [latest] = await tx
+    .select()
+    .from(nutritionAssessments)
+    .where(and(eq(nutritionAssessments.memberId, a.memberId), isNull(nutritionAssessments.voidedAt)))
+    .orderBy(desc(nutritionAssessments.assessedOn), desc(nutritionAssessments.createdAt))
+    .limit(1);
+  await tx
+    .update(members)
+    .set(latest ? { weightKg: latest.weightKg, heightCm: latest.heightCm, nextAssessmentOn: latest.nextAssessmentOn, updatedAt: now } : { nextAssessmentOn: null, updatedAt: now })
+    .where(eq(members.id, a.memberId));
+  await notifyLive(tx, { c: a.clinicId, k: "assessment", m: a.memberId });
+  return a;
 }
 
 /** Corrects an assessment: values recomputed against the ranges it was first judged by; before/after kept forever. */
@@ -218,8 +274,13 @@ export async function correctAssessment(tx: Tx, input: { assessmentId: string; m
   return current;
 }
 
-export async function memberAssessments(tx: Tx, memberId: string): Promise<Assessment[]> {
-  return tx.select().from(nutritionAssessments).where(eq(nutritionAssessments.memberId, memberId)).orderBy(asc(nutritionAssessments.assessedOn), asc(nutritionAssessments.createdAt));
+/** A member's assessments, oldest first. Void ones are left out of reports and progress. */
+export async function memberAssessments(tx: Tx, memberId: string, opts: { includeVoided?: boolean } = {}): Promise<Assessment[]> {
+  return tx
+    .select()
+    .from(nutritionAssessments)
+    .where(and(eq(nutritionAssessments.memberId, memberId), opts.includeVoided ? undefined : isNull(nutritionAssessments.voidedAt)))
+    .orderBy(asc(nutritionAssessments.assessedOn), asc(nutritionAssessments.createdAt));
 }
 
 export async function getAssessment(tx: Tx, id: string) {
@@ -229,7 +290,9 @@ export async function getAssessment(tx: Tx, id: string) {
   return { assessment: row, corrections };
 }
 
-export async function recentAssessments(tx: Tx, limit = 50) {
+export async function recentAssessments(tx: Tx, limit = 50, q?: string) {
+  const term = q?.trim().replace(/[%_\\]/g, "");
+  const digits = term?.replace(/\D/g, "") ?? "";
   return tx
     .select({
       id: nutritionAssessments.id,
@@ -242,6 +305,12 @@ export async function recentAssessments(tx: Tx, limit = 50) {
     })
     .from(nutritionAssessments)
     .innerJoin(members, eq(members.id, nutritionAssessments.memberId))
+    .where(
+      and(
+        isNull(nutritionAssessments.voidedAt),
+        term ? or(ilike(members.fullName, `%${term}%`), ilike(members.memberCode, `%${term}%`), digits.length >= 4 ? ilike(members.mobile, `%${digits}`) : undefined) : undefined,
+      ),
+    )
     .orderBy(desc(nutritionAssessments.assessedOn), desc(nutritionAssessments.createdAt))
     .limit(limit);
 }

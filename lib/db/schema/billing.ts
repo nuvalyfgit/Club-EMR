@@ -54,6 +54,9 @@ export const subscriptions = appSchema.table(
     endsOn: date("ends_on"),
     /** The start date chosen when it was sold; used when it activates (payment may come later). Null: the club's renewal rule decides. */
     requestedStart: date("requested_start"),
+    /** A freeze (illness, travel): no visits between these days; ends_on was pushed back by the same length. */
+    pausedFrom: date("paused_from"),
+    pausedUntil: date("paused_until"),
     visitsAllocated: integer("visits_allocated").notNull().default(0),
     visitsConsumed: integer("visits_consumed").notNull().default(0),
     visitsReserved: integer("visits_reserved").notNull().default(0),
@@ -79,6 +82,7 @@ export const subscriptions = appSchema.table(
     check("subscriptions_counters_check", sql`${t.visitsConsumed} >= 0 AND ${t.visitsReserved} >= 0 AND ${t.visitsConsumed} + ${t.visitsReserved} <= ${t.visitsAllocated}`),
     check("subscriptions_assess_check", sql`${t.assessmentsUsed} >= 0 AND ${t.assessmentsUsed} <= ${t.assessmentsAllocated}`),
     check("subscriptions_dates_check", sql`${t.endsOn} IS NULL OR ${t.startsOn} IS NULL OR ${t.endsOn} >= ${t.startsOn}`),
+    check("subscriptions_pause_check", sql`(${t.pausedFrom} IS NULL) = (${t.pausedUntil} IS NULL) AND (${t.pausedUntil} IS NULL OR ${t.pausedUntil} >= ${t.pausedFrom})`),
   ],
 );
 
@@ -102,7 +106,13 @@ export const invoices = appSchema.table(
     taxAmount: money("tax_amount").notNull().default("0"),
     total: money("total").notNull(),
     amountPaid: money("amount_paid").notNull().default("0"),
+    /** Closed without payment (a cancelled package, a refund that is not owed again): no longer a due. */
+    writtenOff: money("written_off").notNull().default("0"),
+    writeOffReason: varchar("write_off_reason", { length: 300 }),
     dueOn: date("due_on"),
+    /** GST details as at issue, so a later settings change does not alter a printed invoice. */
+    sellerGstin: varchar("seller_gstin", { length: 15 }),
+    sacCode: varchar("sac_code", { length: 10 }),
     issuedBy: uuid("issued_by"),
     issuedAt: timestamp("issued_at", { withTimezone: true }).notNull().defaultNow(),
     voidedBy: uuid("voided_by"),
@@ -121,6 +131,7 @@ export const invoices = appSchema.table(
     check("invoices_status_check", sql`${t.status} IN ('issued', 'void')`),
     check("invoices_amounts_check", sql`${t.subtotal} >= 0 AND ${t.discount} >= 0 AND ${t.discount} <= ${t.subtotal} AND ${t.taxAmount} >= 0 AND ${t.total} >= 0`),
     check("invoices_paid_check", sql`${t.amountPaid} >= 0 AND ${t.amountPaid} <= ${t.total}`),
+    check("invoices_written_off_check", sql`${t.writtenOff} >= 0 AND ${t.amountPaid} + ${t.writtenOff} <= ${t.total}`),
     check("invoices_void_check", sql`(${t.status} = 'void') = (${t.voidedAt} IS NOT NULL)`),
   ],
 );

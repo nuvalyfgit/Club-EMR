@@ -103,6 +103,8 @@ export function ActionForm<R>({
 }
 
 const FieldIdContext = createContext<string | undefined>(undefined);
+/** Whether the Field shows a hint or an error under the control (its id is `${id}-msg`). */
+const FieldMessageContext = createContext(false);
 
 export function Field({
   label,
@@ -124,18 +126,26 @@ export function Field({
   const error = fieldErrors[name];
   return (
     <FieldIdContext.Provider value={id}>
-      <div className={cn("space-y-1.5", className)}>
-        <label htmlFor={id} className="block text-sm font-medium text-zinc-700 dark:text-zinc-300">
-          {label}
-          {required && <span className="ml-0.5 text-red-500">*</span>}
-        </label>
-        {children}
-        {error ? (
-          <p className="text-xs font-medium text-red-600 dark:text-red-400">{error}</p>
-        ) : (
-          hint && <p className="text-xs text-zinc-500 dark:text-zinc-400">{hint}</p>
-        )}
-      </div>
+      <FieldMessageContext.Provider value={Boolean(error || hint)}>
+        <div className={cn("space-y-1.5", className)}>
+          <label htmlFor={id} className="block text-sm font-medium text-zinc-700 dark:text-zinc-300">
+            {label}
+            {required && <span className="ml-0.5 text-red-500">*</span>}
+          </label>
+          {children}
+          {error ? (
+            <p id={`${id}-msg`} className="text-xs font-medium text-red-600 dark:text-red-400">
+              {error}
+            </p>
+          ) : (
+            hint && (
+              <p id={`${id}-msg`} className="text-xs text-zinc-500 dark:text-zinc-400">
+                {hint}
+              </p>
+            )
+          )}
+        </div>
+      </FieldMessageContext.Provider>
     </FieldIdContext.Provider>
   );
 }
@@ -143,9 +153,11 @@ export function Field({
 
 function useFieldProps(name: string) {
   const id = useContext(FieldIdContext);
+  const hasMessage = useContext(FieldMessageContext);
   const { fieldErrors } = useFormState();
   const invalid = Boolean(fieldErrors[name]);
-  return { id, invalid };
+  // The error (or hint) under the field is read out with it.
+  return { id, invalid, describedBy: id && hasMessage ? `${id}-msg` : undefined };
 }
 
 export function TextInput({
@@ -153,12 +165,13 @@ export function TextInput({
   className,
   ...props
 }: React.InputHTMLAttributes<HTMLInputElement> & { name: string }) {
-  const { id, invalid } = useFieldProps(name);
+  const { id, invalid, describedBy } = useFieldProps(name);
   return (
     <input
       id={props.id ?? id}
       name={name}
       aria-invalid={invalid || undefined}
+      aria-describedby={describedBy}
       className={cn(inputClass, "h-11", invalid && "border-red-400 dark:border-red-700", className)}
       {...props}
     />
@@ -171,7 +184,7 @@ export function PasswordInput({
   className,
   ...props
 }: Omit<React.InputHTMLAttributes<HTMLInputElement>, "type"> & { name: string }) {
-  const { id, invalid } = useFieldProps(name);
+  const { id, invalid, describedBy } = useFieldProps(name);
   const [visible, setVisible] = useState(false);
   return (
     <div className="relative">
@@ -180,6 +193,7 @@ export function PasswordInput({
         name={name}
         type={visible ? "text" : "password"}
         aria-invalid={invalid || undefined}
+        aria-describedby={describedBy}
         autoCapitalize="none"
         autoCorrect="off"
         spellCheck={false}
@@ -206,12 +220,13 @@ export function TextArea({
   className,
   ...props
 }: React.TextareaHTMLAttributes<HTMLTextAreaElement> & { name: string }) {
-  const { id, invalid } = useFieldProps(name);
+  const { id, invalid, describedBy } = useFieldProps(name);
   return (
     <textarea
       id={props.id ?? id}
       name={name}
       aria-invalid={invalid || undefined}
+      aria-describedby={describedBy}
       className={cn(inputClass, "min-h-24 py-3", invalid && "border-red-400 dark:border-red-700", className)}
       {...props}
     />
@@ -229,12 +244,13 @@ export function SelectInput({
   options: { value: string; label: string }[];
   placeholder?: string;
 }) {
-  const { id, invalid } = useFieldProps(name);
+  const { id, invalid, describedBy } = useFieldProps(name);
   return (
     <select
       id={props.id ?? id}
       name={name}
       aria-invalid={invalid || undefined}
+      aria-describedby={describedBy}
       className={cn(inputClass, "h-11 pr-8", invalid && "border-red-400 dark:border-red-700", className)}
       {...props}
     >
@@ -286,6 +302,39 @@ export function CheckboxCard({
         {description && <span className="mt-0.5 block text-xs text-zinc-500 dark:text-zinc-400">{description}</span>}
       </span>
     </label>
+  );
+}
+
+/** One choice from a few, as cards side by side (same look as CheckboxCard). */
+export function ChoiceCards<V extends string>({
+  name,
+  value,
+  onChange,
+  options,
+  label,
+}: {
+  name: string;
+  value: V;
+  onChange: (value: V) => void;
+  options: { value: V; label: string; description?: string }[];
+  /** Read by screen readers. */
+  label: string;
+}) {
+  return (
+    <div role="radiogroup" aria-label={label} className="grid gap-2 sm:grid-cols-3">
+      {options.map((o) => (
+        <label
+          key={o.value}
+          className="flex cursor-pointer items-start gap-3 rounded-xl border border-zinc-200 p-3 transition-colors hover:border-(--accent-soft-border) has-[:checked]:border-(--accent-soft-border) has-[:checked]:bg-(--accent-soft) dark:border-zinc-800"
+        >
+          <input type="radio" name={name} value={o.value} checked={value === o.value} onChange={() => onChange(o.value)} className="mt-0.5 h-4 w-4 accent-(--accent-solid)" />
+          <span>
+            <span className="block text-sm font-medium text-zinc-900 dark:text-zinc-100">{o.label}</span>
+            {o.description && <span className="mt-0.5 block text-xs text-zinc-500 dark:text-zinc-400">{o.description}</span>}
+          </span>
+        </label>
+      ))}
+    </div>
   );
 }
 
