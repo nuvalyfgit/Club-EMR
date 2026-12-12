@@ -17,6 +17,7 @@ export function ActionButton<R>({
   variant = "secondary",
   size = "sm",
   successMessage,
+  successText,
   navigateTo,
   className,
   "aria-label": ariaLabel,
@@ -27,6 +28,8 @@ export function ActionButton<R>({
   variant?: ButtonVariant;
   size?: ButtonSize;
   successMessage?: string;
+  /** A message built from the result ("checked out · 45 min"); wins over successMessage. */
+  successText?: (data: R) => string;
   /** Where to go once it worked; otherwise the page refreshes. */
   navigateTo?: (data: R) => string;
   className?: string;
@@ -49,7 +52,8 @@ export function ActionButton<R>({
       toast.error(result.error);
       return;
     }
-    if (successMessage) toast.success(successMessage);
+    const message = successText ? successText(result.data) : successMessage;
+    if (message) toast.success(message);
     if (navigateTo) {
       router.push(navigateTo(result.data));
       return;

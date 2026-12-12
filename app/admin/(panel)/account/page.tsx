@@ -20,7 +20,7 @@ export default async function AdminAccountPage() {
   const limit = (used: number, max: number | null) => (max === null ? `${used} (no limit)` : `${used} of ${max}`);
   return (
     <PageShell width="narrow">
-      <PageHeader icon={KeyRound} eyebrow={ctx.orgName} title="My account" />
+      <PageHeader icon={KeyRound} title="My account" />
       {ctx.mustChangePassword && <Notice>Choose your own password to continue. The one you were given works only once.</Notice>}
       {!ctx.mustChangePassword && ctx.isOwner && !mfa.enabled && (
         <Notice tone="info">You are an owner: your account can see every member and every rupee. Turn on two-step sign-in below.</Notice>
@@ -29,6 +29,8 @@ export default async function AdminAccountPage() {
         <div className="space-y-6">
           <DetailList
             items={[
+              { label: "Name", value: ctx.name },
+              { label: "Email (sign-in)", value: ctx.email },
               { label: "Access", value: <StatusBadge tone="accent">{ctx.isOwner ? "Owner" : ctx.allClubs ? "All clubs" : `${ctx.clubs.length} club${ctx.clubs.length === 1 ? "" : "s"}`}</StatusBadge> },
               { label: "Nutrition details", value: ctx.canViewNutrition ? "Can view" : "Hidden" },
               {

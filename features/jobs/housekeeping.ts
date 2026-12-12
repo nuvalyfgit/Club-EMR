@@ -21,6 +21,7 @@ import { formatMoney } from "@/lib/money";
 import { addDaysToDateString, toZonedDateTime } from "@/lib/time";
 import { clubToday, getClub, loadRules } from "@/features/clubs/club.service";
 import { autoCloseStale } from "@/features/attendance/attendance.service";
+import { activatePending } from "@/features/billing/subscriptions.service";
 import { purgeRejectedRequests } from "@/features/members/privacy.service";
 import { periodTotals } from "@/features/reports/reports.service";
 import { renewalAlerts } from "@/features/club/dashboard.service";
@@ -86,6 +87,10 @@ export async function clubHousekeeping(tx: Tx, clubId: string, now: Date): Promi
 
   const closed = await autoCloseStale(tx, { rules, today, timeZone: club.timezone });
   if (closed > 0) await recordAudit(tx, { ...system, action: "VISITS_AUTO_CLOSED", targetType: "visit", details: { count: closed, closingTime: rules["checkin.closingTime"] } });
+
+  // Packages left waiting for payment from before "a package starts when sold".
+  const activated = await activatePending(tx, { rules, today, actor: null });
+  if (activated > 0) await recordAudit(tx, { ...system, action: "PACKAGES_ACTIVATED", targetType: "subscription", details: { count: activated, reason: "A sold package starts when sold" } });
 
   const days = rules["registration.purgeRejectedDays"];
   const purged = await purgeRejectedRequests(tx, { days, now });

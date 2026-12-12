@@ -78,7 +78,6 @@ export default async function AdminReportsPage({ searchParams }: { searchParams:
     <PageShell>
       <PageHeader
         icon={BarChart3}
-        eyebrow={ctx.orgName}
         title="Reports"
         description={`${formatDate(period.from, tz)} to ${formatDate(period.to, tz)} · ${clubs.length} club${clubs.length === 1 ? "" : "s"}`}
         actions={
@@ -103,7 +102,7 @@ export default async function AdminReportsPage({ searchParams }: { searchParams:
         }
       />
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
         <StatCard label="Visits" value={sumInt((r) => r.data.totals.visits).toLocaleString()} icon={Users} />
         <StatCard label="New members" value={sumInt((r) => r.data.totals.newMembers)} icon={UserPlus} />
         <StatCard label="Collected" value={moneyAcross((r) => r.data.totals.collected)} icon={Wallet} hint={rows.some((r) => toMinor(r.data.totals.due) > 0) ? `${moneyAcross((r) => r.data.totals.due)} still due` : undefined} />

@@ -1,16 +1,12 @@
 "use client";
 
-// Member profile actions: check in (and what follows: bill the visit, a dues
-// warning), the More menu (free trial, status, duplicate, phones) and the
+// Member profile actions: the More menu (status, duplicate, phones) and the
 // package menu (hold, extend, change start, adjust visits, change, cancel).
-import { useState, useTransition } from "react";
+// Checking in and out happens on the Attendance page (CheckInButton there).
+import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { toast } from "sonner";
-import { Loader2, LogIn } from "lucide-react";
 import { ActionMenu, type MenuEntry } from "@/components/app/action-menu";
-import { buttonClass } from "@/components/app/buttons";
 import { ActionForm, CheckboxCard, ChoiceCards, Field, SelectInput, SubmitButton, TextArea, TextInput } from "@/components/app/form";
-import { checkInAction } from "@/features/club/attendance.actions";
 import { forgetDevicesAction, markDuplicateAction, setMemberStatusAction } from "@/features/club/members.actions";
 import {
   adjustVisitsClubAction,
@@ -23,7 +19,7 @@ import {
 } from "@/features/club/billing.actions";
 import { addDaysToDateString } from "@/lib/time";
 import { formatDate } from "@/lib/format";
-import { BillVisitDialog, type TaxRule } from "../../billing/BillingForms";
+import type { TaxRule } from "../../billing/BillingForms";
 import { METHOD_OPTIONS, MethodFields } from "../MemberForms";
 
 const day = (d: string) => formatDate(d, "UTC");
@@ -40,39 +36,6 @@ export type BillingSetup = {
   dueDays: number;
 };
 
-/** Check in, then: a visit to bill opens Bill visit (CI-8); overdue dues show a warning (CI-7). */
-export function CheckInButton({ memberId, memberName, hasPackage, billing, size = "md" }: { memberId: string; memberName: string; hasPackage: boolean; billing: BillingSetup | null; size?: "sm" | "md" }) {
-  const router = useRouter();
-  const [pending, setPending] = useState(false);
-  const [, startTransition] = useTransition();
-  const [toBill, setToBill] = useState<string | null>(null);
-
-  async function run() {
-    setPending(true);
-    const result = await checkInAction({ memberId }).catch(() => ({ ok: false as const, error: "Could not reach the server. Check your connection and try again." }));
-    setPending(false);
-    if (!result.ok) {
-      toast.error(result.error);
-      return;
-    }
-    const r = result.data;
-    if (r.replayed) toast.info(`${memberName} is already checked in.`);
-    else toast.success(r.billingStatus === "to_bill" ? "Checked in: this visit is to bill" : "Checked in");
-    if (Number(r.overdue) > 0) toast.warning(`${memberName} has ${billing?.currencySymbol ?? ""}${Number(r.overdue).toLocaleString("en-IN")} past its due date. Collect it at the desk.`, { duration: 10_000 });
-    if (r.billingStatus === "to_bill" && !r.replayed && billing) setToBill(r.visitId);
-    startTransition(() => router.refresh());
-  }
-
-  return (
-    <>
-      <button type="button" onClick={run} disabled={pending} className={buttonClass("primary", size)} aria-label={`Check in ${memberName}`}>
-        {pending ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <LogIn className="h-4 w-4" aria-hidden />} Check in{hasPackage ? "" : " (to bill)"}
-      </button>
-      {toBill && billing && <BillVisitDialog key={toBill} visitId={toBill} memberName={memberName} {...billing} trigger="Bill this visit" defaultOpen size="md" />}
-    </>
-  );
-}
-
 const REASON = (placeholder?: string) => (
   <Field label="Reason" name="reason" required>
     <TextArea name="reason" maxLength={300} required placeholder={placeholder} />
@@ -84,47 +47,17 @@ export function MemberMoreActions({
   memberId,
   memberName,
   status,
-  freeTrial,
   canStatus,
   canWrite,
 }: {
   memberId: string;
   memberName: string;
   status: string;
-  /** null: not offered here (no permission, or the member has a package). */
-  freeTrial: { allowed: number; used: number } | null;
   canStatus: boolean;
   canWrite: boolean;
 }) {
   const router = useRouter();
-  const [, startTransition] = useTransition();
   const entries: MenuEntry[] = [];
-  if (freeTrial) {
-    const left = freeTrial.allowed - freeTrial.used;
-    entries.push({
-      key: "trial",
-      label: "Free trial visit",
-      unavailable: status !== "active" ? "The member is not active." : freeTrial.allowed === 0 ? "This club gives no free trials." : left <= 0 ? `Already had ${freeTrial.used} (the limit).` : undefined,
-      title: `Check ${memberName} in as a free trial?`,
-      description: `No package visit is used and nothing is billed. ${left} of ${freeTrial.allowed} free trial visit${freeTrial.allowed === 1 ? "" : "s"} left for this member.`,
-      render: (close) => (
-        <ActionForm
-          action={(fd: FormData) => checkInAction({ memberId: String(fd.get("memberId")), billingOverride: "free_trial" })}
-          successMessage="Checked in as a free trial"
-          refresh={false}
-          onSuccess={() => {
-            close();
-            startTransition(() => router.refresh());
-          }}
-        >
-          <input type="hidden" name="memberId" value={memberId} />
-          <div className="flex justify-end">
-            <SubmitButton>Check in as free trial</SubmitButton>
-          </div>
-        </ActionForm>
-      ),
-    });
-  }
   if (canStatus) {
     const statusForm = (to: "active" | "inactive" | "blocked", label: string, placeholder: string, close: () => void) => (
       <ActionForm action={setMemberStatusAction} successMessage="Saved" onSuccess={close}>

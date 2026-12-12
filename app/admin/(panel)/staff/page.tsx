@@ -51,7 +51,6 @@ export default async function AdminStaffPage({ searchParams }: { searchParams: P
     <PageShell>
       <PageHeader
         icon={UserCog}
-        eyebrow={ctx.orgName}
         title="Staff"
         description="Each club has its own staff accounts. Staff sign in at their club's login link."
         actions={

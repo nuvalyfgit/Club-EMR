@@ -65,7 +65,7 @@ export function AddAdminDialog({ clubs }: { clubs: Club[] }) {
       <DialogTrigger asChild>
         <button type="button" className={buttonClass("primary", "md")}><UserPlus className="h-4 w-4" /> Add admin</button>
       </DialogTrigger>
-      <DialogContent className="max-h-[92vh] overflow-y-auto rounded-3xl sm:max-w-2xl" data-accent="admin">
+      <DialogContent className="max-h-[92vh] overflow-y-auto rounded-2xl sm:max-w-2xl" data-accent="admin">
         <DialogHeader>
           <DialogTitle className="text-xl">{created ? "Admin created" : "Add an admin"}</DialogTitle>
           <DialogDescription>{created ? `They sign in at /admin/login with ${created.email} and this password.` : "Admins work across clubs: reports, settings, staff and packages."}</DialogDescription>
@@ -90,7 +90,7 @@ export function EditAdminDialog({ values, clubs }: { values: AdminValues; clubs:
       <DialogTrigger asChild>
         <button type="button" className={buttonClass("ghost", "sm")} aria-label={`Edit ${values.name}`}><Pencil className="h-4 w-4" /></button>
       </DialogTrigger>
-      <DialogContent className="max-h-[92vh] overflow-y-auto rounded-3xl sm:max-w-2xl" data-accent="admin">
+      <DialogContent className="max-h-[92vh] overflow-y-auto rounded-2xl sm:max-w-2xl" data-accent="admin">
         <DialogHeader>
           <DialogTitle className="text-xl">Edit {values.name}</DialogTitle>
           <DialogDescription>Access changes apply at their next page load.</DialogDescription>
@@ -128,7 +128,7 @@ export function ResetAdminPasswordDialog({ adminId, email }: { adminId: string; 
       <DialogTrigger asChild>
         <button type="button" className={buttonClass("secondary", "sm")} aria-label={`New password for ${email}`}><KeyRound className="h-4 w-4" /></button>
       </DialogTrigger>
-      <DialogContent className="rounded-3xl sm:max-w-lg" data-accent="admin">
+      <DialogContent className="rounded-2xl sm:max-w-lg" data-accent="admin">
         <DialogHeader>
           <DialogTitle>New password for {email}</DialogTitle>
           <DialogDescription>Their current password and open sessions stop working immediately.</DialogDescription>

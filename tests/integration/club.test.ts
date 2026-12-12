@@ -141,12 +141,11 @@ describe("member journey", () => {
       await sell(renew.id, addDaysToDateString(today, 2), true);
       const [first, second] = await subsOf(renew.id);
 
-      // A club that activates on full payment: the chosen date waits on the package and applies at payment.
-      const fullRule = { ...rules, "billing.activation": "full" };
+      // Nothing paid at sale: the package still starts at once (bug fix 3); paying later changes nothing but the due.
       const unpaid = await newMember("Pays Later", "919845000104");
-      const sale = await sellPackage(tx, { club, memberId: unpaid.id, planId: plan.id, startsOn: addDaysToDateString(today, 1), discount: "0", actor, rules: fullRule, today, canDiscountAbove: false });
+      const sale = await sellPackage(tx, { club, memberId: unpaid.id, planId: plan.id, startsOn: addDaysToDateString(today, 1), discount: "0", actor, rules, today, canDiscountAbove: false });
       const [pending] = await subsOf(unpaid.id);
-      await recordPayment(tx, { invoiceId: sale.invoiceId, payment: { amount: plan.price, method: "cash" }, actor, rules: fullRule, today });
+      await recordPayment(tx, { invoiceId: sale.invoiceId, payment: { amount: plan.price, method: "cash" }, actor, rules, today });
       const [paid] = await subsOf(unpaid.id);
 
       // The default ("when sold"): a part payment starts the package now and the rest is a due.
@@ -169,7 +168,7 @@ describe("member journey", () => {
     expect(r.lateSub).toMatchObject({ status: "active", startsOn: addDaysToDateString(r.today, -2) });
     expect(r.first).toMatchObject({ status: "active", startsOn: r.today, endsOn: addDaysToDateString(r.today, 1) });
     expect(r.second).toMatchObject({ status: "active", startsOn: addDaysToDateString(r.today, 2) });
-    expect(r.pending).toMatchObject({ status: "pending_payment", startsOn: null, requestedStart: addDaysToDateString(r.today, 1) });
+    expect(r.pending).toMatchObject({ status: "active", startsOn: addDaysToDateString(r.today, 1), requestedStart: addDaysToDateString(r.today, 1) });
     expect(r.paid).toMatchObject({ status: "active", startsOn: addDaysToDateString(r.today, 1) });
     expect(r.tooEarly).toMatch(/would have ended/);
     expect(r.partSale).toMatchObject({ activated: true, balance: (Number(r.plan.price) - 500).toFixed(2) });

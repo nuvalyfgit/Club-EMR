@@ -84,7 +84,8 @@ export async function noShows(tx: Tx, today: string, days: number, limit = 50) {
       memberCode: members.memberCode,
       fullName: members.fullName,
       mobile: members.mobile,
-      lastVisit: sql<string | null>`(select to_char(max(v.check_in_at), 'YYYY-MM-DD') from app.visit_sessions v where v.member_id = ${members.id})`,
+      // Named in full: in a one-table select Drizzle writes ${members.id} as a bare "id" (the subquery's own).
+      lastVisit: sql<string | null>`(select to_char(max(v.check_in_at), 'YYYY-MM-DD') from app.visit_sessions v where v.member_id = "members"."id")`,
     })
     .from(members)
     .where(

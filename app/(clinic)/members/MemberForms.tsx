@@ -10,8 +10,9 @@ import { FormDialog } from "@/components/app/dialogs";
 import { ActionForm, CheckboxCard, ChoiceCards, Field, SelectInput, SubmitButton, TextArea, TextInput } from "@/components/app/form";
 import { addMemberAction, updateBodyAction, updateMemberAction } from "@/features/club/members.actions";
 import { ADULT_AGE } from "@/features/members/member-rules";
+import { HEARD_FROM, HEARD_FROM_LABELS } from "@/features/members/heard-from";
 import { sellPackageAction } from "@/features/club/billing.actions";
-import { invoiceTotals, MAX_START_DAYS_AHEAD, packageEndsOn, shouldActivate } from "@/features/billing/billing-rules";
+import { invoiceTotals, MAX_START_DAYS_AHEAD, packageEndsOn } from "@/features/billing/billing-rules";
 import { buttonClass } from "@/components/app/buttons";
 import { formatDate } from "@/lib/format";
 import { addDaysToDateString } from "@/lib/time";
@@ -29,9 +30,12 @@ export function AddMemberDialog({
   noticeText,
   defaultMobile,
   variant = "primary",
+  askHeardFrom = true,
 }: {
   ageRequired: boolean;
   weightRequired: boolean;
+  /** The club asks "How did you hear about us?" (Settings → Registration). */
+  askHeardFrom?: boolean;
   /** The club's privacy notice, read to (or by) the member before they agree. */
   noticeText: string;
   /** Pre-filled from a search that found nobody. */
@@ -40,6 +44,7 @@ export function AddMemberDialog({
 }) {
   const router = useRouter();
   const [age, setAge] = useState("");
+  const [heardFrom, setHeardFrom] = useState("");
   const minor = /^\d{1,3}$/.test(age.trim()) && Number(age) < ADULT_AGE;
   return (
     <FormDialog
@@ -52,7 +57,10 @@ export function AddMemberDialog({
       description="For someone registering at the desk. Members can also register themselves by scanning the club QR code."
       variant={variant}
       wide
-      onClosed={() => setAge("")}
+      onClosed={() => {
+        setAge("");
+        setHeardFrom("");
+      }}
     >
       {(close) => (
         <ActionForm
@@ -101,10 +109,19 @@ export function AddMemberDialog({
             <Field label="Email" name="email">
               <TextInput name="email" type="email" autoComplete="off" />
             </Field>
-            <Field label="Invited by" name="referredBy" hint="A member's name or ID, if any.">
-              <TextInput name="referredBy" maxLength={200} />
-            </Field>
           </div>
+          {askHeardFrom && (
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="How did they hear about us?" name="heardFrom" required>
+                <SelectInput name="heardFrom" value={heardFrom} onChange={(e) => setHeardFrom(e.target.value)} options={HEARD_FROM.map((k) => ({ value: k, label: HEARD_FROM_LABELS[k].en }))} placeholder="Choose one" required />
+              </Field>
+              {heardFrom === "friend" && (
+                <Field label="Who referred them?" name="referredBy" hint="The member's name or ID.">
+                  <TextInput name="referredBy" maxLength={200} />
+                </Field>
+              )}
+            </div>
+          )}
           <div className="space-y-2">
             <p className="text-sm font-medium text-zinc-700 dark:text-zinc-300">Privacy notice</p>
             <div className="max-h-32 overflow-y-auto whitespace-pre-wrap rounded-xl border border-zinc-200 bg-zinc-50 px-4 py-3 text-xs text-zinc-600 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-400">{noticeText}</div>
@@ -223,10 +240,12 @@ const day = (d: string) => formatDate(d, "UTC");
 
 type PayMode = "full" | "part" | "later";
 
-const ACTIVATION_NOTE: Record<string, (percent: number) => string> = {
-  any: () => "Its visits start once any amount is paid.",
-  percent: (p) => `Its visits start once ${p}% is paid.`,
-  full: () => "Its visits start once it is paid in full.",
+/** What happened to "check in now" after a sale (see sellPackageAction). */
+const CHECK_IN_NOTE: Record<string, string> = {
+  yes: "Checked in: today's visit uses this package.",
+  starts_later: "Not checked in: the package starts on a later day.",
+  done_today: "Not checked in: today's visit is already complete.",
+  inside: "",
 };
 
 export function SellPackageDialog({
@@ -239,12 +258,15 @@ export function SellPackageDialog({
   defaultStart,
   runningEndsOn,
   tax,
-  activation,
   label = "Sell package",
   discountLimit,
   canDiscountAbove,
   dueDays,
   defaultOpen = false,
+  canCheckInNow = false,
+  checkInDefault = false,
+  coversToday = false,
+  backHref,
 }: {
   memberId: string;
   plans: PlanOption[];
@@ -259,8 +281,6 @@ export function SellPackageDialog({
   runningEndsOn: string | null;
   /** The club's GST rules, so the total shown is the invoice's. */
   tax: { enabled: boolean; rate: number; inclusive: boolean };
-  /** The club's rule for when a package starts giving visits. */
-  activation: { rule: string; percent: number };
   label?: string;
   /** Discount this staff member may give, in percent of the price. */
   discountLimit: number;
@@ -269,13 +289,21 @@ export function SellPackageDialog({
   dueDays: number;
   /** Open straight away (from a Renew link). */
   defaultOpen?: boolean;
+  /** Offer "Check in now": the member is not inside and has not visited today. */
+  canCheckInNow?: boolean;
+  /** Tick "Check in now" from the start (a new member buying at the desk). */
+  checkInDefault?: boolean;
+  /** Today's visit is waiting to be billed: the package will cover it. */
+  coversToday?: boolean;
+  /** Where reception came from (the Attendance page): offered after the sale. */
+  backHref?: string;
 }) {
   const [planId, setPlanId] = useState(plans[0]?.id ?? "");
   const [discount, setDiscount] = useState("");
   const [startsOn, setStartsOn] = useState(defaultStart);
   const [mode, setMode] = useState<PayMode>("full");
   const [partAmount, setPartAmount] = useState("");
-  const [sold, setSold] = useState<{ invoiceId: string; number: string; balance: string; activated: boolean } | null>(null);
+  const [sold, setSold] = useState<{ invoiceId: string; number: string; balance: string; coveredVisits: number; checkedIn: string | null } | null>(null);
   const plan = plans.find((p) => p.id === planId);
 
   const discountOk = /^\d{0,8}(\.\d{0,2})?$/.test(discount.trim()) && (Number(discount) || 0) <= Number(plan?.price ?? 0);
@@ -283,7 +311,6 @@ export function SellPackageDialog({
   const total = totals?.total ?? "0.00";
   const payingNow = mode === "full" ? total : mode === "part" ? (/^\d{1,8}(\.\d{1,2})?$/.test(partAmount.trim()) ? partAmount.trim() : "0") : "0";
   const balance = Math.max(0, Number(total) - Number(payingNow));
-  const startsNow = shouldActivate({ total, amountPaid: payingNow, rule: activation.rule, percent: activation.percent });
   const money = (v: string | number) => `${currencySymbol}${Number(v).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 
   const validStart = /^\d{4}-\d{2}-\d{2}$/.test(startsOn);
@@ -304,7 +331,20 @@ export function SellPackageDialog({
     <FormDialog trigger={label} title={sold ? "Package sold" : "Sell a package"} description={sold ? undefined : "Choose the package, when it starts and how much is paid now. Anything not paid stays as a due."} wide defaultOpen={defaultOpen} onClosed={() => setSold(null)}>
       {(close) =>
         sold ? (
-          <SaleDone invoiceId={sold.invoiceId} number={sold.number} note={[Number(sold.balance) > 0 ? `${money(sold.balance)} stays as a due on the member.` : "Paid in full.", sold.activated ? "" : ACTIVATION_NOTE[activation.rule]?.(activation.percent) ?? ""].filter(Boolean).join(" ")} onDone={close} />
+          <SaleDone
+            invoiceId={sold.invoiceId}
+            number={sold.number}
+            note={[
+              "The package is active now.",
+              Number(sold.balance) > 0 ? `${money(sold.balance)} stays as a due on the member.` : "Paid in full.",
+              sold.coveredVisits > 0 ? "Today's visit now uses this package (no single-visit bill)." : "",
+              sold.checkedIn ? CHECK_IN_NOTE[sold.checkedIn] ?? "" : "",
+            ]
+              .filter(Boolean)
+              .join(" ")}
+            onDone={close}
+            back={backHref ? { href: backHref, label: "Back to Attendance" } : undefined}
+          />
         ) : (
           <ActionForm action={sellPackageAction} successMessage="Package sold" onSuccess={(r) => setSold(r)}>
             <input type="hidden" name="memberId" value={memberId} />
@@ -373,8 +413,18 @@ export function SellPackageDialog({
                 <span className="font-medium text-zinc-700 dark:text-zinc-300">Balance due</span>
                 <span className={balance > 0 ? "text-lg font-semibold text-amber-700 dark:text-amber-400" : "text-lg font-semibold text-zinc-900 dark:text-zinc-100"}>{money(balance)}</span>
               </div>
-              {!startsNow && <p className="pt-1 text-xs text-amber-700 dark:text-amber-400">{ACTIVATION_NOTE[activation.rule]?.(activation.percent)}</p>}
+              <p className="pt-1 text-xs text-zinc-500">The package is active as soon as it is sold, whatever is paid now.</p>
             </div>
+            {coversToday && <p className="rounded-xl bg-(--accent-soft) px-4 py-2 text-sm text-(--accent-text)">Today&apos;s visit, waiting to be billed, will use this package instead.</p>}
+            {canCheckInNow && (
+              <CheckboxCard
+                name="checkInNow"
+                value="on"
+                defaultChecked={checkInDefault}
+                label="Check in now"
+                description={startsOn > today ? "Only works when the package starts today." : "Today's visit uses 1 visit of this package."}
+              />
+            )}
             <div className="flex justify-end">
               <SubmitButton>Sell package</SubmitButton>
             </div>
@@ -480,7 +530,7 @@ export function MethodFields({ methods, referenceRequired }: { methods: string[]
 }
 
 /** After a sale or a billed visit: print the invoice now, or open it. */
-export function SaleDone({ invoiceId, number, note, onDone }: { invoiceId: string; number: string; note?: string; onDone: () => void }) {
+export function SaleDone({ invoiceId, number, note, onDone, back }: { invoiceId: string; number: string; note?: string; onDone: () => void; back?: { href: string; label: string } }) {
   return (
     <div className="space-y-5">
       <div className="flex items-start gap-3 rounded-2xl bg-emerald-50 px-4 py-3 text-sm text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300">
@@ -496,9 +546,15 @@ export function SaleDone({ invoiceId, number, note, onDone }: { invoiceId: strin
         <a href={`/print/invoice/${invoiceId}?auto=1`} target="_blank" rel="noopener" className={buttonClass("primary", "md")}>
           <Printer className="h-4 w-4" /> Print invoice
         </a>
-        <button type="button" onClick={onDone} className={buttonClass("ghost", "md")}>
-          Done
-        </button>
+        {back ? (
+          <Link href={back.href} className={buttonClass("ghost", "md")} onClick={onDone}>
+            {back.label}
+          </Link>
+        ) : (
+          <button type="button" onClick={onDone} className={buttonClass("ghost", "md")}>
+            Done
+          </button>
+        )}
       </div>
     </div>
   );

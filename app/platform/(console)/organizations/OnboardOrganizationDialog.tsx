@@ -86,7 +86,7 @@ export default function OnboardOrganizationDialog({
           <Building2 className="h-4 w-4" /> Onboard an organisation
         </button>
       </DialogTrigger>
-      <DialogContent className="max-h-[92vh] overflow-y-auto rounded-3xl sm:max-w-2xl" data-accent="platform">
+      <DialogContent className="max-h-[92vh] overflow-y-auto rounded-2xl sm:max-w-2xl" data-accent="platform">
         <DialogHeader>
           <DialogTitle className="text-xl">{created ? "Organisation created" : "Onboard an organisation"}</DialogTitle>
           <DialogDescription>
@@ -100,16 +100,16 @@ export default function OnboardOrganizationDialog({
           <div className="mt-2 space-y-4">
             <div className="grid gap-3 rounded-2xl border border-zinc-200 p-4 text-sm sm:grid-cols-2 dark:border-zinc-800">
               <div>
-                <p className="text-xs uppercase tracking-wider text-zinc-500">Owner</p>
+                <p className="text-xs font-medium text-zinc-500">Owner</p>
                 <p className="mt-1 font-medium">{created.ownerEmail}</p>
               </div>
               <div>
-                <p className="text-xs uppercase tracking-wider text-zinc-500">Clubs</p>
+                <p className="text-xs font-medium text-zinc-500">Clubs</p>
                 <p className="mt-1 font-mono font-semibold">{created.clubs.map((c) => c.code).join(", ")}</p>
               </div>
               {created.trialEndsOn && (
                 <div className="sm:col-span-2">
-                  <p className="text-xs uppercase tracking-wider text-zinc-500">Trial ends</p>
+                  <p className="text-xs font-medium text-zinc-500">Trial ends</p>
                   <p className="mt-1 font-medium">{created.trialEndsOn}</p>
                 </div>
               )}
@@ -128,7 +128,7 @@ export default function OnboardOrganizationDialog({
           </div>
         ) : (
           <ActionForm action={onboardOrganizationAction} onSuccess={(data) => setCreated(data)} className="mt-2">
-            <p className="text-xs font-semibold uppercase tracking-widest text-zinc-500">Organisation</p>
+            <p className="text-xs font-medium text-zinc-500">Organisation</p>
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="Name" name="name" required>
                 <TextInput name="name" placeholder="Nuva Wellness Pvt Ltd" required />
@@ -163,7 +163,7 @@ export default function OnboardOrganizationDialog({
               </Field>
             </div>
 
-            <p className="pt-2 text-xs font-semibold uppercase tracking-widest text-zinc-500">Owner (Admin panel)</p>
+            <p className="pt-2 text-xs font-medium text-zinc-500">Owner (Admin panel)</p>
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="Name" name="ownerName" required>
                 <TextInput name="ownerName" required />
@@ -173,7 +173,7 @@ export default function OnboardOrganizationDialog({
               </Field>
             </div>
 
-            <p className="pt-2 text-xs font-semibold uppercase tracking-widest text-zinc-500">First clubs</p>
+            <p className="pt-2 text-xs font-medium text-zinc-500">First clubs</p>
             <div className="grid gap-4 sm:grid-cols-3">
               <Field label="Club name" name="club1Name" required>
                 <TextInput name="club1Name" placeholder="NUVA Anna Nagar" required />

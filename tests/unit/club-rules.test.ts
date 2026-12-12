@@ -2,9 +2,10 @@
 // registration, mobile numbers, the reception code and nutrition categories.
 import { describe, expect, it } from "vitest";
 import { checkRuleSet, checkRuleValue, cleanOverrides, formatRuleValue, resolveRules, RULE_DEFAULTS, RULE_KEYS, RULES, RULE_SECTIONS } from "@/lib/club-rules/registry";
-import { balanceDue, carryOverVisits, discountPercent, financialYear, formatInvoiceNumber, invoiceTotals, packageEndsOn, paymentStatus, planPackageStart, renewalStart, shouldActivate } from "@/features/billing/billing-rules";
+import { balanceDue, carryOverVisits, discountPercent, financialYear, formatInvoiceNumber, invoiceTotals, packageEndsOn, paymentStatus, planPackageStart, renewalStart } from "@/features/billing/billing-rules";
 import { decideCheckIn, formatDuration, isOverdue, memberAlerts, pickSubscription, visitsRemaining, daysBetween } from "@/features/attendance/visit-rules";
 import { ageToday, formatMemberCode, registrationProblems } from "@/features/members/member-rules";
+import { HEARD_FROM, HEARD_FROM_LABELS, heardFromText, isHeardFrom } from "@/features/members/heard-from";
 import { formatMobile, maskMobile, maskName, normalizeMobile, whatsappLink } from "@/lib/phone";
 import { checkinCode, secondsLeft, verifyCheckinCode } from "@/lib/checkin-code";
 import { bmi, buildIndicators, categorize, findRange, type ReferenceRange } from "@/features/nutrition/nutrition-rules";
@@ -100,14 +101,26 @@ describe("billing", () => {
     expect(balanceDue({ total: "100", amountPaid: "40", writtenOff: "10" })).toBe("50.00");
   });
 
-  it("activates a package by the club's rule", () => {
-    expect(shouldActivate({ total: "1000", amountPaid: "0", rule: "sale", percent: 50 })).toBe(true);
-    expect(shouldActivate({ total: "1000", amountPaid: "0", rule: "any", percent: 50 })).toBe(false);
-    expect(shouldActivate({ total: "1000", amountPaid: "1", rule: "any", percent: 50 })).toBe(true);
-    expect(shouldActivate({ total: "1000", amountPaid: "499", rule: "percent", percent: 50 })).toBe(false);
-    expect(shouldActivate({ total: "1000", amountPaid: "500", rule: "percent", percent: 50 })).toBe(true);
-    expect(shouldActivate({ total: "1000", amountPaid: "999", rule: "full", percent: 50 })).toBe(false);
-    expect(shouldActivate({ total: "0", amountPaid: "0", rule: "full", percent: 50 })).toBe(true);
+  it("has no package activation setting: a package starts when sold (bug fix 3)", () => {
+    expect(RULE_KEYS).not.toContain("billing.activation");
+    expect(RULE_KEYS).not.toContain("billing.activationPercent");
+    // A club that saved the old setting keeps working: the key is dropped.
+    expect(cleanOverrides({ "billing.activation": "full", "billing.activationPercent": 50 })).toEqual({});
+  });
+
+  it("says how a member heard about the club, in English and Hindi", () => {
+    for (const key of HEARD_FROM) expect(HEARD_FROM_LABELS[key].en && HEARD_FROM_LABELS[key].hi).toBeTruthy();
+    expect(isHeardFrom("friend")).toBe(true);
+    expect(isHeardFrom("billboard")).toBe(false);
+    expect(heardFromText("friend", "Asha Rao")).toBe("A friend or member told me (Asha Rao)");
+    expect(heardFromText("social", null)).toBe("Social media (Instagram, Facebook, WhatsApp)");
+    expect(heardFromText(null, "Asha Rao")).toBe("Referred by Asha Rao"); // registered before the question
+    expect(heardFromText(null, null)).toBeNull();
+  });
+
+  it("limits a member to one visit a day unless the club turns it off", () => {
+    expect(RULE_DEFAULTS["checkin.oncePerDay"]).toBe(true);
+    expect(checkRuleValue("checkin.oncePerDay", "off")).toEqual({ ok: true, value: false });
   });
 
   it("numbers invoices per Indian financial year", () => {

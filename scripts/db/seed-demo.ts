@@ -114,7 +114,10 @@ async function seedClub(clinicId: string, managerId: string, coachId: string, se
   const random = rnd(seed);
   const pick = <T,>(list: T[]) => list[Math.floor(random() * list.length)];
   await withClinic({ clinicId, userId: managerId }, async (tx) => {
-    const { club, rules, today } = await clubScope(tx, clinicId);
+    const scope = await clubScope(tx, clinicId);
+    const { club, today } = scope;
+    // The demo makes several visits a day per member (moved into the past afterwards).
+    const rules = { ...scope.rules, "checkin.oncePerDay": false };
     const plansList = await listPlans(tx);
     const actor = { type: "staff" as const, id: managerId };
     const memberIds: string[] = [];

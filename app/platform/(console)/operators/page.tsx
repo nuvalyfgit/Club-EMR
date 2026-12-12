@@ -19,7 +19,7 @@ export default async function OperatorsPage() {
       <PageHeader
         icon={UserCog}
         title="Operators"
-        description="People who can run the platform. Platform Admins can also manage operators and rescue locked-out organisation admins."
+        description="People who run the platform."
         actions={<CreateOperatorDialog />}
       />
 

@@ -80,7 +80,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ kind
         const sort: MemberListSort = SORTS.find((s) => s === get("sort")) ?? "newest";
         const q = get("q")?.slice(0, 80);
         Object.assign(filters, { q, status, package: filter.package, owes: get("owes"), inside: get("inside"), idle: get("idle"), sort });
-        const list = await listMembers(tx, { q, status, limit: CSV_MAX_ROWS + 1, offset: 0, today: dayRange(today, today, tz), todayDate: today, filter, sort, endingDays: rules["alerts.expiryDays"] });
+        const list = await listMembers(tx, { q, status, limit: CSV_MAX_ROWS + 1, offset: 0, today: dayRange(today, today, tz), todayDate: today, filter, sort, alerts: rules });
         rows = list.rows.length;
         name = ["members", today];
         csv = toCsv(

@@ -30,7 +30,7 @@ type Club = {
 
 export function receiptEmail(input: { to: string; firstName: string; clubName: string; doc: InvoiceDocument; currency: string; pdf: Uint8Array }): Email {
   const { doc } = input;
-  const money = (v: string) => formatMoney(v, input.currency);
+  const money = (v: string) => formatMoney(v, input.currency, { exact: true });
   const paid = doc.lines.find((l) => l.label === "Paid")?.amount ?? "0";
   const owes = Number(doc.balance) > 0;
   const summary = owes ? `Paid so far: ${money(paid)}. Balance: ${money(doc.balance)}.` : `Paid in full: ${money(paid)}.`;

@@ -16,8 +16,8 @@ export type Column<T> = {
   sortValue?: (row: T) => string | number | Date | null | undefined;
 };
 
-const headClass = "px-6 py-3 text-xs font-semibold uppercase tracking-wider text-zinc-500 first:pl-6 lg:first:pl-8 last:pr-6 lg:last:pr-8";
-const cellClass = "px-6 py-4 align-middle text-zinc-700 first:pl-6 lg:first:pl-8 last:pr-6 lg:last:pr-8 dark:text-zinc-300";
+const headClass = "px-6 py-3 text-xs font-medium text-zinc-500 first:pl-6 lg:first:pl-8 last:pr-6 lg:last:pr-8";
+const cellClass = "px-6 py-3.5 align-middle text-zinc-700 first:pl-6 lg:first:pl-8 last:pr-6 lg:last:pr-8 dark:text-zinc-300";
 
 function plain(v: string | number | Date | null | undefined): string | number | null {
   if (v === null || v === undefined || v === "") return null;
@@ -45,7 +45,7 @@ export function DataTable<T>({
         heads={columns.map((c) => ({ key: c.key, header: c.header, sortable: Boolean(c.sortValue), className: cn(headClass, c.hideOnMobile && "hidden md:table-cell", c.align === "right" && "text-right") }))}
         rows={rows.map((row) => ({
           key: rowKey(row),
-          cells: columns.map((c) => ({ node: c.cell(row), className: cn(cellClass, c.hideOnMobile && "hidden md:table-cell", c.align === "right" && "text-right", c.className) })),
+          cells: columns.map((c) => ({ node: c.cell(row), className: cn(cellClass, c.hideOnMobile && "hidden md:table-cell", c.align === "right" && "text-right tabular-nums", c.className) })),
           values: columns.map((c) => (c.sortValue ? plain(c.sortValue(row)) : null)),
         }))}
       />
@@ -82,7 +82,7 @@ export function DataTable<T>({
                   className={cn(
                     cellClass,
                     column.hideOnMobile && "hidden md:table-cell",
-                    column.align === "right" && "text-right",
+                    column.align === "right" && "text-right tabular-nums",
                     column.className,
                   )}
                 >

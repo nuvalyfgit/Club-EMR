@@ -152,7 +152,7 @@ export function CopyField({ label, value }: { label: string; value: string }) {
   }
   return (
     <div className="space-y-1.5">
-      <p className="text-xs font-medium uppercase tracking-wider text-zinc-500">{label}</p>
+      <p className="text-xs font-medium text-zinc-500">{label}</p>
       <div className="flex items-center gap-2">
         <code className="min-w-0 flex-1 truncate select-all rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2.5 font-mono text-xs text-zinc-800 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-200">{value}</code>
         <button type="button" onClick={copy} className={buttonClass("secondary", "md")} aria-label={`Copy ${label}`}>

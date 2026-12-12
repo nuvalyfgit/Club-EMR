@@ -12,7 +12,7 @@ export const RULE_SECTIONS: { key: RuleSection; label: string; description: stri
   { key: "registration", label: "Registration", description: "What a new member fills in on the club QR page and who approves it." },
   { key: "checkin", label: "Check-in", description: "How members check in and out, and when a visit counts as overdue." },
   { key: "packages", label: "Packages", description: "How visits, renewals and leftover visits work." },
-  { key: "billing", label: "Billing", description: "Tax, invoice numbers, payment methods, discounts and activation." },
+  { key: "billing", label: "Billing", description: "Tax, invoice numbers, payment methods and discounts. A sold package starts at once; what is not paid stays as a due." },
   { key: "alerts", label: "Alerts & reports", description: "When reception is alerted, and how reports count weeks." },
   { key: "nutrition", label: "Nutrition", description: "Assessment schedule, BMR and the report disclaimer." },
   { key: "sharing", label: "Sharing", description: "How nutrition reports reach members." },
@@ -67,13 +67,14 @@ export const RULES = {
   "checkin.rememberDays": { section: "checkin", type: "number", default: 90, min: 0, max: 365, unit: "days", label: "Remember a member's phone for", help: "A remembered phone opens the member's status straight away. 0 = never remember." },
   "checkin.firstVisit": {
     section: "checkin", type: "select", default: "to_bill",
-    label: "A new member's first visit", help: "What happens to the visit that opens when reception approves a new member.",
+    label: "A new member's first visit", help: "Pre-selected when reception approves a new member (reception can choose another), and used as it is when requests are approved automatically.",
     options: [
       { value: "to_bill", label: "Marked 'to bill': reception bills it" },
       { value: "free_trial", label: "Free trial visit" },
       { value: "package_required", label: "No visit until a package is bought" },
     ],
   },
+  "checkin.oncePerDay": { section: "checkin", type: "boolean", default: true, label: "One visit per day", help: "On: after a member checks out, they cannot check in again until the next day (club time), at reception or on their phone. Off: a member can come more than once a day." },
   "checkin.freeTrials": { section: "checkin", type: "number", default: 1, min: 0, max: 10, unit: "visits", label: "Free trial visits per member", help: "How many free trial visits one member can have. 0 = no free trials." },
   "checkin.undoMinutes": { section: "checkin", type: "number", default: 15, min: 1, max: 1440, unit: "minutes", label: "Reception can undo a check-in for", help: "After this, only staff allowed to override check-ins can undo it.", advanced: true },
   "checkin.dues": {
@@ -125,17 +126,6 @@ export const RULES = {
   "billing.referenceRequired": { section: "billing", type: "boolean", default: true, label: "Reference needed for UPI, card and bank", help: "Reception types the transaction reference for anything but cash." },
   "billing.discountReception": { section: "billing", type: "number", default: 0, min: 0, max: 100, unit: "%", label: "Reception discount limit", help: "The largest discount reception can give without a manager." },
   "billing.discountManager": { section: "billing", type: "number", default: 20, min: 0, max: 100, unit: "%", label: "Club Manager discount limit", help: "Staff with the 'discounts above the limit' permission can give up to this." },
-  "billing.activation": {
-    section: "billing", type: "select", default: "sale",
-    label: "A package activates", help: "When a sold package starts giving visits. Whatever is not paid stays as a due on the member.",
-    options: [
-      { value: "sale", label: "When sold (the balance stays as a due)" },
-      { value: "any", label: "On any payment" },
-      { value: "percent", label: "On paying at least a share" },
-      { value: "full", label: "On full payment" },
-    ],
-  },
-  "billing.activationPercent": { section: "billing", type: "number", default: 50, min: 1, max: 100, unit: "%", label: "Share to pay before activation", help: "Used when a package activates on paying at least a share.", advanced: true },
   "billing.singleVisitPrice": { section: "billing", type: "number", default: 250, min: 0, max: 100000, unit: "₹", label: "Single visit price", help: "Charged for a visit billed outside a package." },
   "billing.receptionHistory": { section: "billing", type: "boolean", default: false, label: "Reception sees past collections", help: "Off: reception sees today's collections only." },
 
@@ -199,7 +189,7 @@ export const RULES = {
   "registration.askDateOfBirth": { section: "registration", type: "boolean", default: true, label: "Ask for date of birth", help: "Optional on the form. Keeps the member's age right on reports as years pass.", advanced: true },
   "registration.askEmergency": { section: "registration", type: "boolean", default: true, label: "Ask for an emergency contact", help: "Optional name and mobile on the form.", advanced: true },
   "registration.askHealth": { section: "registration", type: "boolean", default: true, label: "Ask for a health declaration", help: "Optional tick-boxes (diabetes, blood pressure, pregnancy…) shown to the coach.", advanced: true },
-  "registration.askReferredBy": { section: "registration", type: "boolean", default: true, label: "Ask who invited them", help: "Optional 'Invited by' on the form, for referral tracking.", advanced: true },
+  "registration.askReferredBy": { section: "registration", type: "boolean", default: true, label: "Ask how they heard about us", help: "The registration forms ask \"How did you hear about us?\" (a friend or member, social media, saw the club…), and who referred them when a friend did. For referral tracking.", advanced: true },
 } as const satisfies Record<string, RuleDef>;
 
 export type RuleKey = keyof typeof RULES;

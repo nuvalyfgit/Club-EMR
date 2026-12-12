@@ -16,7 +16,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
       title={ctx.orgName}
       panelLabel={ctx.isOwner ? "Admin · Owner" : "Admin"}
       nav={ctx.mustChangePassword ? [] : adminNav(ctx)}
-      user={{ name: ctx.name, subtitle: ctx.email }}
+      user={{ name: ctx.name, subtitle: ctx.isOwner ? "Owner" : "Admin", email: ctx.email, accountHref: "/admin/account" }}
       signOut={adminSignOutAction}
       headerSlot={ctx.mustChangePassword ? undefined : <ClubPicker clubs={ctx.clubs} selected={selected.map((c) => c.id)} />}
     >

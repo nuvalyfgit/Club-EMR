@@ -24,7 +24,6 @@ export default async function AdminUsersPage() {
     <PageShell>
       <PageHeader
         icon={ShieldCheck}
-        eyebrow={ctx.orgName}
         title="Admin users"
         description={`People at head office who work across clubs. ${ctx.maxAdmins === null ? `${active} active.` : `${active} of ${ctx.maxAdmins} active admins on your plan.`}`}
         actions={ctx.maxAdmins !== null && active >= ctx.maxAdmins ? <span className="text-sm text-zinc-500">Plan limit reached</span> : <AddAdminDialog clubs={clubs} />}

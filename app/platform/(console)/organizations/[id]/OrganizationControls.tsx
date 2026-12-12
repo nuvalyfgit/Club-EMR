@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { AtSign, Crown, LifeBuoy, Mail, PauseCircle, PlayCircle, Plus, Receipt } from "lucide-react";
+import { AtSign, Crown, LifeBuoy, Mail, PauseCircle, PlayCircle, Plus, ReceiptIndianRupee as Receipt } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { ActionForm, CheckboxCard, Field, SelectInput, SubmitButton, TextArea, TextInput } from "@/components/app/form";
 import { ConfirmAction, FormDialog, OneTimeSecret } from "@/components/app/dialogs";
@@ -213,7 +213,7 @@ export function AddOwnerDialog({ organizationId }: { organizationId: string }) {
           <Plus className="h-4 w-4" /> Add owner
         </button>
       </DialogTrigger>
-      <DialogContent className="rounded-3xl sm:max-w-lg" data-accent="platform">
+      <DialogContent className="rounded-2xl sm:max-w-lg" data-accent="platform">
         <DialogHeader>
           <DialogTitle>Add an owner admin</DialogTitle>
           <DialogDescription>For an organisation whose owner left or cannot be reached. Counts towards the plan&apos;s admin limit. Audited here and in the organisation&apos;s own trail.</DialogDescription>
@@ -446,7 +446,7 @@ export function RescueAdminButton({ organizationId, adminId, email, disabled = f
           <LifeBuoy className="h-4 w-4" /> Rescue
         </button>
       </DialogTrigger>
-      <DialogContent className="rounded-3xl sm:max-w-lg" data-accent="platform">
+      <DialogContent className="rounded-2xl sm:max-w-lg" data-accent="platform">
         <DialogHeader>
           <DialogTitle>Rescue {email}</DialogTitle>
           <DialogDescription>
@@ -502,7 +502,7 @@ export function ClinicSeatsForm({ clinicId, seats }: { clinicId: string; seats: 
       <div className="overflow-x-auto">
         <table className="w-full min-w-[560px] text-sm">
           <thead>
-            <tr className="border-b border-zinc-200 text-left text-xs font-semibold tracking-wide text-zinc-500 uppercase dark:border-zinc-800">
+            <tr className="border-b border-zinc-200 text-left text-xs font-medium text-zinc-500 dark:border-zinc-800">
               <th className="py-2 pr-3 font-semibold">Role</th>
               <th className="py-2 pr-3 text-right font-semibold">In use</th>
               <th className="py-2 pr-3 text-right font-semibold">Plan</th>

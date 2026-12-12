@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { FileDown, Printer, Receipt, ScrollText } from "lucide-react";
+import { FileDown, Printer, ReceiptIndianRupee as Receipt, ScrollText } from "lucide-react";
 import { buttonClass } from "@/components/app/buttons";
 import { DataTable } from "@/components/app/data-table";
 import { DetailList, PageHeader, PageShell, Panel } from "@/components/app/page";

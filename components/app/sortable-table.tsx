@@ -45,7 +45,7 @@ export function SortableTable({ heads, rows }: { heads: SortableHead[]; rows: So
               return (
                 <th key={head.key} scope="col" aria-sort={active ? (sort.dir === 1 ? "ascending" : "descending") : head.sortable ? "none" : undefined} className={head.className}>
                   {head.sortable ? (
-                    <button type="button" onClick={() => toggle(index)} className={cn("-mx-1 inline-flex items-center gap-1 rounded px-1 uppercase tracking-wider hover:text-zinc-900 dark:hover:text-white", active && "text-zinc-900 dark:text-white")}>
+                    <button type="button" onClick={() => toggle(index)} className={cn("-mx-1 inline-flex items-center gap-1 rounded px-1 hover:text-zinc-900 dark:hover:text-white", active && "text-zinc-900 dark:text-white")}>
                       {head.header}
                       <Icon className={cn("h-3 w-3", !active && "opacity-40")} aria-hidden />
                     </button>

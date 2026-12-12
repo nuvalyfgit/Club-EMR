@@ -33,7 +33,7 @@ export default async function AuditPage({ searchParams }: { searchParams: Promis
 
   return (
     <PageShell>
-      <PageHeader icon={ScrollText} eyebrow={ctx.clinicName} title="Audit trail" description="Sign-ins, records opened, changes and refusals. Append-only: nobody can edit or delete it." />
+      <PageHeader icon={ScrollText} title="Audit trail" description="Who did what, and when. Nobody can edit or delete these records." />
 
       <Panel>
         <AuditFilterForm filters={filters} staff={data.staff} resetHref="/audit" />

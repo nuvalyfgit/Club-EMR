@@ -23,13 +23,12 @@ export default async function OverviewPage() {
     <PageShell>
       <PageHeader
         icon={Gauge}
-        eyebrow="Super Admin"
         title="Overview"
         description="Client organisations, their clubs and usage. Counts only: this console never shows a member's details."
         actions={operator.role === "platform_admin" ? <ButtonLink href="/platform/organizations?onboard=1">Onboard an organisation</ButtonLink> : undefined}
       />
 
-      <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:gap-5 xl:grid-cols-4">
         <StatCard
           label="Organisations"
           value={summary.organizations.total}

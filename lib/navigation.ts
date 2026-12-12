@@ -26,7 +26,7 @@ const CLUB_NAV: NavDef[] = [
   { label: "Billing", href: "/billing", icon: "billing", permission: "billing:read" },
   { label: "Nutrition", href: "/nutrition", icon: "apple", permission: "nutrition:read", module: "nutrition" },
   { label: "Reports", href: "/reports", icon: "chart", permission: "reports:read", module: "reports" },
-  { section: "Club", label: "Check-in code", href: "/checkin-code", icon: "qr", permission: "checkin:display" },
+  { section: "Club", label: "Club QR code", href: "/checkin-code", icon: "qr", permission: "checkin:display" },
   { section: "Club", label: "Audit trail", href: "/audit", icon: "shield", permission: "audit:read" },
   { section: "Account", label: "My account", href: "/account", icon: "key" },
 ];

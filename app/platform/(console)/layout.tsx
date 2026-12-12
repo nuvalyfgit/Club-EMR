@@ -20,7 +20,7 @@ export default async function ConsoleLayout({ children }: { children: React.Reac
       title={BRAND.name}
       panelLabel="Super Admin"
       nav={nav}
-      user={{ name: operator.name, subtitle: operator.role === "platform_admin" ? "Platform Admin" : "Operator" }}
+      user={{ name: operator.name, subtitle: operator.role === "platform_admin" ? "Platform Admin" : "Operator", accountHref: "/platform/account/password" }}
       signOut={operatorSignOutAction}
     >
       {children}

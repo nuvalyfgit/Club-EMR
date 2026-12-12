@@ -8,7 +8,7 @@ export type TabItem = { key: string; label: string; href: string; badge?: React.
 export function TabNav({ tabs, active, label }: { tabs: TabItem[]; active: string; label: string }) {
   return (
     <nav aria-label={label} className="-mx-1 overflow-x-auto">
-      <ul className="flex min-w-max gap-1 rounded-2xl border border-zinc-200/70 bg-white/80 p-1 shadow-sm backdrop-blur-xl dark:border-zinc-800 dark:bg-zinc-900/70">
+      <ul className="flex min-w-max gap-5 border-b border-zinc-200 px-1 dark:border-zinc-800">
         {tabs.map((tab) => {
           const current = tab.key === active;
           return (
@@ -17,10 +17,10 @@ export function TabNav({ tabs, active, label }: { tabs: TabItem[]; active: strin
                 href={tab.href}
                 aria-current={current ? "page" : undefined}
                 className={cn(
-                  "inline-flex items-center gap-2 whitespace-nowrap rounded-xl px-4 py-2 text-sm font-medium transition-colors",
+                  "-mb-px inline-flex items-center gap-2 whitespace-nowrap border-b-2 py-2.5 text-sm font-medium transition-colors",
                   current
-                    ? "accent-gradient-x text-white shadow-md shadow-(--accent-shadow)"
-                    : "text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-white",
+                    ? "border-(--accent-solid) text-zinc-900 dark:text-white"
+                    : "border-transparent text-zinc-500 hover:border-zinc-300 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white",
                 )}
               >
                 {tab.label}

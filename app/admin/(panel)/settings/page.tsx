@@ -50,7 +50,7 @@ export default async function AdminSettingsPage({ searchParams }: { searchParams
     const rows = [...org, ...perClub.flatMap((p) => p.data)].sort((a, b) => b.at.getTime() - a.at.getTime()).slice(0, 100);
     return (
       <PageShell>
-        <PageHeader icon={History} eyebrow={ctx.orgName} title="Settings" description="Every change to the organisation defaults and to the selected clubs' settings: who, when, and the value before and after." />
+        <PageHeader icon={History} title="Settings" description="Every change to the organisation defaults and to the selected clubs' settings: who, when, and the value before and after." />
         {tabs}
         <Panel flush>
           <DataTable
@@ -127,7 +127,6 @@ export default async function AdminSettingsPage({ searchParams }: { searchParams
     <PageShell>
       <PageHeader
         icon={SlidersHorizontal}
-        eyebrow={ctx.orgName}
         title="Settings"
         description={
           mode === "org"

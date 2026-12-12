@@ -1,13 +1,12 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Apple, DoorOpen, History, LogOut, MessageCircle, PhoneCall, UserCircle } from "lucide-react";
-import { ActionButton } from "@/components/app/action-button";
+import { Apple, DoorOpen, History, LogIn, LogOut, MessageCircle, PhoneCall, UserCircle } from "lucide-react";
 import { ButtonLink, buttonClass } from "@/components/app/buttons";
 import { DataTable } from "@/components/app/data-table";
 import { LiveRefresh } from "@/components/app/live-refresh";
 import { DetailList, EmptyState, PageHeader, PageShell, Panel } from "@/components/app/page";
-import { ReasonDialog } from "@/components/app/reason-dialog";
-import { StatusBadge, type BadgeTone } from "@/components/app/status-badge";
+import { StatusBadge } from "@/components/app/status-badge";
+import { Avatar } from "@/components/app/avatar";
 import { recordViewAudit } from "@/lib/audit";
 import { can, requireClinic } from "@/lib/auth/clinic-session";
 import { currencySymbol } from "@/lib/currency";
@@ -18,28 +17,27 @@ import { addDaysToDateString, toZonedDateTime } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import { getRequestMeta } from "@/lib/request";
 import { daysBetween, formatDuration, memberAlerts, visitsRemaining } from "@/features/attendance/visit-rules";
-import { freeTrialsUsed } from "@/features/attendance/attendance.service";
-import { MEMBER_STATUS_LABELS, memberStatusTone, SUBSCRIPTION_STATUS_LABELS, VISIT_CLOSED_LABELS, visitBillingLabel, visitBillingTone } from "@/features/attendance/visit-labels";
+import { completedVisitToday } from "@/features/attendance/attendance.service";
+import { MEMBER_STATUS_LABELS, memberStatusTone, packageStatus, VISIT_CLOSED_LABELS, visitBillingLabel, visitBillingTone } from "@/features/attendance/visit-labels";
 import { cancellationQuote, listPlans } from "@/features/billing/billing.service";
 import { balanceDue, paymentStatus, planPackageStart, PAYMENT_STATUS_LABELS } from "@/features/billing/billing-rules";
-import { packageLedger } from "@/features/billing/subscriptions.service";
+import { activatePending, packageLedger } from "@/features/billing/subscriptions.service";
 import { ageToday } from "@/features/members/member-rules";
 import { memberProfile } from "@/features/members/members.service";
 import { FOLLOWUP_CHANNEL_LABELS, FOLLOWUP_TOPIC_LABELS, memberFollowupLog, type FollowupChannel, type FollowupTopic } from "@/features/club/renewals.service";
 import { withClub } from "@/features/club/page-data";
-import { cancelVisitAction, checkOutAction } from "@/features/club/attendance.actions";
 import { BillVisitDialog } from "../../billing/BillingForms";
 import { CollectDuesDialog } from "../../billing/BillingForms";
 import { FollowupDialog } from "../../renewals/FollowupDialog";
 import { BodyDialog, EditMemberDialog, SellPackageDialog } from "../MemberForms";
-import { CheckInButton, MemberMoreActions, PackageActions, type BillingSetup } from "./ProfileActions";
+import { MemberMoreActions, PackageActions, type BillingSetup } from "./ProfileActions";
+import { heardFromText } from "@/features/members/heard-from";
 import { MemberPrivacyTools, type ConsentState } from "@/components/app/privacy-tools";
 import { CONSENT_PURPOSES, CONSENT_PURPOSE_LABELS } from "@/features/members/privacy.service";
 import { anonymiseMemberAction, withdrawConsentAction } from "@/features/club/members.actions";
 
 export const metadata = { title: "Member" };
 
-const SUB_TONE: Record<string, BadgeTone> = { active: "success", pending_payment: "warning", expired: "neutral", cancelled: "danger" };
 const LEDGER_LABELS: Record<string, string> = {
   allocate: "Package visits added",
   reserve: "Held at check-in",
@@ -64,6 +62,8 @@ export default async function MemberPage({ params, searchParams }: { params: Pro
   const canAdjust = can(ctx, "packages:adjust");
 
   const data = await withClub(ctx, async (tx, { club, rules, today }) => {
+    // A package left waiting for payment from before starts now (a sold package starts when sold).
+    await activatePending(tx, { memberId: id, rules, today, actor: ctx.userId });
     const profile = await memberProfile(tx, id, today, rules);
     if (!profile) return null;
     await recordViewAudit(tx, { clinicId: ctx.clinicId, actorUserId: ctx.userId, action: "MEMBER_VIEWED", targetType: "member", targetId: id, memberId: id, meta });
@@ -77,7 +77,7 @@ export default async function MemberPage({ params, searchParams }: { params: Pro
       plans,
       managed,
       quote: managed && canAdjust ? await cancellationQuote(tx, managed.id) : null,
-      trialsUsed: await freeTrialsUsed(tx, id),
+      doneToday: !profile.openVisit && rules["checkin.oncePerDay"] ? Boolean(await completedVisitToday(tx, id, today, club.timezone)) : false,
       ledger: await packageLedger(tx, id, 30),
       followups: await memberFollowupLog(tx, id, 10),
     };
@@ -94,7 +94,6 @@ export default async function MemberPage({ params, searchParams }: { params: Pro
   const canAttend = can(ctx, "attendance:manage");
   const showNutrition = ctx.modules.has("nutrition") && can(ctx, "nutrition:read");
   const money = (v: string) => formatMoney(v, club.currency);
-  const hasPackage = !!current && current.status === "active" && (!current.startsOn || current.startsOn <= today) && (!current.endsOn || current.endsOn >= today) && !(current.pausedFrom && current.pausedUntil && current.pausedFrom <= today && current.pausedUntil >= today) && visitsRemaining(current) > 0;
   const activeSubs = profile.subscriptions.filter((s) => s.status === "active");
   const runningSub = activeSubs.find((s) => (!s.startsOn || s.startsOn <= today) && (!s.endsOn || s.endsOn >= today));
   // BL-3: a member with no visits left renews from today; otherwise the club's renewal rule decides.
@@ -118,6 +117,10 @@ export default async function MemberPage({ params, searchParams }: { params: Pro
   const snapshot = (current?.planSnapshot ?? {}) as Snapshot;
   const visitsFrom = addDaysToDateString(today, -366) > toZonedDateTime(member.createdAt, tz).date ? addDaysToDateString(today, -366) : toZonedDateTime(member.createdAt, tz).date;
 
+  // A visit today still to bill: selling a package now covers it.
+  const coversToday = profile.visits.some((v) => v.billingStatus === "to_bill" && !v.invoiceId && !v.reversedAt && toZonedDateTime(v.checkInAt, tz).date === today);
+  // ?bill=<visit>: straight from approving a new member's paid single visit.
+  const billNow = query.bill && openVisit && openVisit.id === query.bill && openVisit.billingStatus === "to_bill" && !openVisit.invoiceId && billing ? openVisit : null;
   const sellDialog =
     canSell && data.plans.length > 0 && member.status !== "blocked" ? (
       <SellPackageDialog
@@ -130,12 +133,18 @@ export default async function MemberPage({ params, searchParams }: { params: Pro
         defaultStart={startDefault.ok ? startDefault.plan.startsOn : today}
         runningEndsOn={runningSub?.endsOn ?? null}
         tax={{ enabled: rules["billing.taxEnabled"], rate: rules["billing.taxRate"], inclusive: rules["billing.taxInclusive"] }}
-        activation={{ rule: rules["billing.activation"], percent: rules["billing.activationPercent"] }}
         label={runningSub ? "Renew" : "Sell package"}
         discountLimit={discountLimit}
         canDiscountAbove={can(ctx, "billing:discount")}
         dueDays={rules["billing.dueDays"]}
+        // A new link (Renew, a new member, "Sell or renew" at check-in) opens it again.
+        key={`${query.renew ?? ""}-${query.at ?? ""}`}
         defaultOpen={query.renew === "1"}
+        canCheckInNow={canAttend && active && !openVisit && !data.doneToday}
+        checkInDefault={query.checkin === "1"}
+        // From the Attendance page's "Sell or renew": go back there after the sale.
+        backHref={query.back === "attendance" ? "/attendance" : undefined}
+        coversToday={coversToday}
       />
     ) : null;
   // BP-3: say why a main action is missing instead of hiding it.
@@ -146,11 +155,13 @@ export default async function MemberPage({ params, searchParams }: { params: Pro
       <LiveRefresh src="/api/live/club" />
       <PageHeader
         icon={UserCircle}
+        leading={<Avatar name={member.fullName} size="lg" />}
         eyebrow={<span className="font-mono">{member.memberCode}</span>}
         title={member.fullName}
         description={
           <span className="flex flex-wrap items-center gap-2">
             {openVisit ? <StatusBadge tone="success">Inside since {openDay === today ? formatTime(openVisit.checkInAt, tz) : formatDateTime(openVisit.checkInAt, tz)}</StatusBadge> : null}
+            {data.doneToday && <StatusBadge tone="success">Visit done today</StatusBadge>}
             {!active && <StatusBadge tone={memberStatusTone(member.status)}>{MEMBER_STATUS_LABELS[member.status] ?? member.status}</StatusBadge>}
             {canBillRead && owes && (
               <StatusBadge tone={profile.dues.overdue ? "danger" : "warning"}>
@@ -170,23 +181,19 @@ export default async function MemberPage({ params, searchParams }: { params: Pro
         }
         actions={
           <>
-            {canAttend && active && openVisit && (
-              <ActionButton action={checkOutAction} input={{ memberId: member.id }} variant="primary" size="md" successMessage="Checked out">
-                <LogOut className="h-4 w-4" /> Check out
-              </ActionButton>
+            {/* Checking in and out happens on the Attendance page, found there by member ID. */}
+            {canAttend && active && !data.doneToday && (
+              <ButtonLink href={`/attendance?q=${encodeURIComponent(member.memberCode)}`} variant="secondary">
+                {openVisit ? <LogOut className="h-4 w-4" aria-hidden /> : <LogIn className="h-4 w-4" aria-hidden />} {openVisit ? "Check out at the desk" : "Check in at the desk"}
+              </ButtonLink>
             )}
-            {canAttend && active && !openVisit && (hasPackage || !sellDialog) && <CheckInButton memberId={member.id} memberName={member.fullName} hasPackage={hasPackage} billing={billing} />}
             {sellDialog}
-            {canAttend && active && !openVisit && !hasPackage && sellDialog && (
-              // One primary action (BP-1): with no package, Sell is primary and a billed check-in is secondary.
-              <CheckInButton memberId={member.id} memberName={member.fullName} hasPackage={false} billing={billing} />
-            )}
+            {billNow && billing && <BillVisitDialog key={billNow.id} visitId={billNow.id} memberName={member.fullName} {...billing} trigger="Bill this visit" defaultOpen size="md" />}
             {blockedReason && <span className="text-sm text-zinc-500">{blockedReason}</span>}
             <MemberMoreActions
               memberId={member.id}
               memberName={member.fullName}
               status={member.status}
-              freeTrial={canAttend && can(ctx, "attendance:free_trial") && !hasPackage && !openVisit ? { allowed: rules["checkin.freeTrials"], used: data.trialsUsed } : null}
               canStatus={can(ctx, "members:status")}
               canWrite={can(ctx, "members:write")}
             />
@@ -235,14 +242,9 @@ export default async function MemberPage({ params, searchParams }: { params: Pro
                   <p className="text-sm text-zinc-500">
                     {current.startsOn ? `${formatDate(current.startsOn, "UTC")} to ${formatDate(current.endsOn, "UTC")}` : current.requestedStart ? `From ${formatDate(current.requestedStart, "UTC")}, once paid` : "Starts once paid"}
                   </p>
+                  {current.activatedAt && <p className="text-xs text-zinc-500">Activated {formatDateTime(current.activatedAt, tz)}</p>}
                 </div>
-                <StatusBadge tone={current.endsOn && current.endsOn < today ? "neutral" : current.status === "active" && current.startsOn && current.startsOn > today ? "warning" : SUB_TONE[current.status]}>
-                  {current.status === "active" && current.endsOn && current.endsOn < today
-                    ? "Ended"
-                    : current.status === "active" && current.startsOn && current.startsOn > today
-                      ? "Not started yet"
-                      : SUBSCRIPTION_STATUS_LABELS[current.status] ?? current.status}
-                </StatusBadge>
+                <StatusBadge tone={packageStatus(current, today).tone}>{packageStatus(current, today).label}</StatusBadge>
               </div>
               <div className="grid grid-cols-2 gap-3 text-center sm:grid-cols-4">
                 {[
@@ -257,6 +259,34 @@ export default async function MemberPage({ params, searchParams }: { params: Pro
                   </div>
                 ))}
               </div>
+              {(() => {
+                // Payment is the invoice's, apart from the package: an active package can still be part paid.
+                const inv = current.invoiceId ? profile.invoices.find((i) => i.id === current.invoiceId) : null;
+                if (!inv || !canBillRead) return null;
+                const st = paymentStatus(inv);
+                return (
+                  <div className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-2xl border border-zinc-200 px-4 py-3 text-sm dark:border-zinc-800">
+                    <span>
+                      <span className="text-zinc-500">Package amount </span>
+                      <span className="font-medium text-zinc-900 dark:text-zinc-100">{money(inv.total)}</span>
+                    </span>
+                    <span>
+                      <span className="text-zinc-500">Received </span>
+                      <span className="font-medium text-zinc-900 dark:text-zinc-100">{money(inv.amountPaid)}</span>
+                    </span>
+                    {inv.status !== "void" && Number(balanceDue(inv)) > 0 && (
+                      <span>
+                        <span className="text-zinc-500">Outstanding </span>
+                        <span className="font-semibold text-amber-700 dark:text-amber-400">{money(balanceDue(inv))}</span>
+                      </span>
+                    )}
+                    <StatusBadge tone={st === "paid" ? "success" : st === "void" || st === "closed" ? "neutral" : "warning"}>{PAYMENT_STATUS_LABELS[st]}</StatusBadge>
+                    <Link href={`/billing/${inv.id}`} className="ml-auto text-xs font-medium text-(--accent-text) hover:underline">
+                      Invoice {inv.number}
+                    </Link>
+                  </div>
+                );
+              })()}
               {current.pausedFrom && current.pausedUntil && current.pausedUntil >= today && (
                 <p className="rounded-xl bg-sky-50 px-4 py-2 text-sm text-sky-800 dark:bg-sky-950/40 dark:text-sky-300">
                   On hold {formatDate(current.pausedFrom, "UTC")} to {formatDate(current.pausedUntil, "UTC")}. No visits during the hold.
@@ -271,7 +301,7 @@ export default async function MemberPage({ params, searchParams }: { params: Pro
               {current.carriedOver > 0 && <p className="text-sm text-zinc-500">Includes {current.carriedOver} visits carried over.</p>}
             </div>
           ) : (
-            <EmptyState icon={DoorOpen} title="No package" description="Sell a package, or check the member in and bill the visit." />
+            <EmptyState icon={DoorOpen} title="No package yet" description="Sell one to start their visits. Until then, each visit is billed as a single visit." />
           )}
         </Panel>
 
@@ -306,7 +336,7 @@ export default async function MemberPage({ params, searchParams }: { params: Pro
               { label: "Weight / height", value: [member.weightKg && `${Number(member.weightKg)} kg`, member.heightCm && `${Number(member.heightCm)} cm`].filter(Boolean).join(" · ") || null },
               { label: "Email", value: member.email },
               { label: "Member since", value: formatDate(member.createdAt, tz) },
-              ...(member.referredBy ? [{ label: "Invited by", value: member.referredBy }] : []),
+              ...(member.heardFrom || member.referredBy ? [{ label: "Heard about us", value: heardFromText(member.heardFrom, member.referredBy) ?? "" }] : []),
               ...(member.details?.guardianName ? [{ label: "Parent or guardian", value: `${member.details.guardianName}${member.details.guardianMobile ? ` · ${formatMobile(member.details.guardianMobile)}` : ""}` }] : []),
               ...(member.details?.emergencyName ? [{ label: "Emergency contact", value: `${member.details.emergencyName}${member.details.emergencyMobile ? ` · ${formatMobile(member.details.emergencyMobile)}` : ""}` }] : []),
               ...(showNutrition ? [{ label: "Next assessment", value: member.nextAssessmentOn ? formatDate(member.nextAssessmentOn, "UTC") : "Not set" }] : []),
@@ -331,7 +361,7 @@ export default async function MemberPage({ params, searchParams }: { params: Pro
         description={profile.counts.visits > profile.visits.length ? `The latest ${profile.visits.length} of ${profile.counts.visits}.` : undefined}
         actions={
           profile.counts.visits > profile.visits.length && can(ctx, "attendance:read") ? (
-            <ButtonLink href={`/attendance?member=${member.id}&from=${visitsFrom}&to=${today}`} variant="secondary" size="sm">
+            <ButtonLink href={`/attendance?view=history&member=${member.id}&from=${visitsFrom}&to=${today}`} variant="secondary" size="sm">
               See all visits
             </ButtonLink>
           ) : undefined
@@ -364,9 +394,6 @@ export default async function MemberPage({ params, searchParams }: { params: Pro
               cell: (v) => (
                 <span className="flex flex-wrap justify-end gap-1">
                   {v.billingStatus === "to_bill" && !v.invoiceId && !v.reversedAt && billing && <BillVisitDialog visitId={v.id} memberName={member.fullName} {...billing} variant="ghost" />}
-                  {v.status === "open" && canAttend && (
-                    <ReasonDialog action={cancelVisitAction} hidden={{ visitId: v.id }} trigger="Undo check-in" title="Undo this check-in?" description={`For a check-in made by mistake, within ${rules["checkin.undoMinutes"]} minutes (later, a Club Manager). A held package visit goes back to the package.`} submitLabel="Undo check-in" successMessage="Check-in undone" />
-                  )}
                 </span>
               ),
             },
@@ -444,7 +471,7 @@ export default async function MemberPage({ params, searchParams }: { params: Pro
               { key: "name", header: "Package", cell: (s) => (s.planSnapshot as Snapshot).name ?? "Package" },
               { key: "dates", header: "Dates", hideOnMobile: true, cell: (s) => (s.startsOn ? `${formatDate(s.startsOn, "UTC")} – ${formatDate(s.endsOn, "UTC")}` : s.requestedStart && s.status === "pending_payment" ? `From ${formatDate(s.requestedStart, "UTC")}, once paid` : "Not started") },
               { key: "visits", header: "Used / total", cell: (s) => `${s.visitsConsumed} / ${s.visitsAllocated}` },
-              { key: "status", header: <span className="sr-only">Status</span>, align: "right", cell: (s) => <StatusBadge tone={SUB_TONE[s.status]}>{SUBSCRIPTION_STATUS_LABELS[s.status] ?? s.status}</StatusBadge> },
+              { key: "status", header: <span className="sr-only">Status</span>, align: "right", cell: (s) => <StatusBadge tone={packageStatus(s, today).tone}>{packageStatus(s, today).label}</StatusBadge> },
             ]}
           />
         </Panel>

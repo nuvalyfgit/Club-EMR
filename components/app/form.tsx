@@ -312,6 +312,7 @@ export function ChoiceCards<V extends string>({
   onChange,
   options,
   label,
+  columns = 3,
 }: {
   name: string;
   value: V;
@@ -319,9 +320,11 @@ export function ChoiceCards<V extends string>({
   options: { value: V; label: string; description?: string }[];
   /** Read by screen readers. */
   label: string;
+  /** Cards per row from the sm breakpoint (one per row on phones). */
+  columns?: 2 | 3;
 }) {
   return (
-    <div role="radiogroup" aria-label={label} className="grid gap-2 sm:grid-cols-3">
+    <div role="radiogroup" aria-label={label} className={columns === 2 ? "grid gap-2 sm:grid-cols-2" : "grid gap-2 sm:grid-cols-3"}>
       {options.map((o) => (
         <label
           key={o.value}

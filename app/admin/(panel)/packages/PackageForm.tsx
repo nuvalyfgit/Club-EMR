@@ -104,7 +104,7 @@ export function PackageDialog({ initial, currency }: { initial: PackageValues; c
           <button type="button" className={buttonClass("primary", "md")}><Plus className="h-4 w-4" /> Add package</button>
         )}
       </DialogTrigger>
-      <DialogContent className="max-h-[92vh] overflow-y-auto rounded-3xl sm:max-w-2xl" data-accent="admin">
+      <DialogContent className="max-h-[92vh] overflow-y-auto rounded-2xl sm:max-w-2xl" data-accent="admin">
         <DialogHeader>
           <DialogTitle className="text-xl">{editing ? `Edit ${initial.name}` : "Add a package"}</DialogTitle>
           <DialogDescription>Changes apply to new sales only. Packages already sold keep what the member bought.</DialogDescription>

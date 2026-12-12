@@ -82,7 +82,8 @@ describe("visits", () => {
 
   it("limits free trial visits per member by the club's rule", async () => {
     const r = await inClub(async (tx) => {
-      const { club, rules, today, m } = await setup(tx, "Trial Twice");
+      const { club, rules: clubRules, today, m } = await setup(tx, "Trial Twice");
+      const rules = { ...clubRules, "checkin.oncePerDay": false }; // two visits in one test day
       const opts = { memberId: m.id, source: "reception" as const, actor: staff, today, timeZone: club.timezone, billingOverride: "free_trial" as const };
       const first = await checkIn(tx, { ...opts, rules: { ...rules, "checkin.freeTrials": 1 } });
       await checkOut(tx, { memberId: m.id, source: "reception", actor: staff });

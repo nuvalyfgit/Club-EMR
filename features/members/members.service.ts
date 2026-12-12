@@ -7,7 +7,7 @@ import type { RuleValues } from "@/lib/club-rules/registry";
 import { AppError, isUniqueViolation } from "@/lib/errors";
 import { notifyLive } from "@/lib/live";
 import { formatMemberCode } from "./member-rules";
-import { addDaysToDateString } from "@/lib/time";
+import { endingSoonSql } from "@/features/club/dashboard.service";
 import { nextCounter } from "@/features/clubs/club.service";
 import { displaySubscription, memberSubscriptions, settleExpired, visitSummary } from "@/features/billing/subscriptions.service";
 
@@ -31,8 +31,10 @@ export type NewMember = {
   age?: number | null;
   weightKg?: number | null;
   heightCm?: number | null;
-  /** "Invited by": a member or a name, free text. */
+  /** Who referred them: a member or a name, free text. */
   referredBy?: string | null;
+  /** How they heard about the club (HEARD_FROM). */
+  heardFrom?: string | null;
   /** Emergency contact, guardian and health declaration (stored encrypted). */
   details?: MemberDetails | null;
   language?: string | null;
@@ -64,6 +66,7 @@ export async function createMember(tx: Tx, club: { id: string; code: string }, i
         weightKg: input.weightKg === null || input.weightKg === undefined ? null : input.weightKg.toFixed(1),
         heightCm: input.heightCm === null || input.heightCm === undefined ? null : input.heightCm.toFixed(1),
         referredBy: input.referredBy?.trim() || null,
+        heardFrom: input.heardFrom || null,
         details: input.details ?? null,
         language: input.language ?? null,
         source: input.source,
@@ -213,6 +216,8 @@ export type MemberListRow = {
   status: string;
   createdAt: Date;
   packageName: string | null;
+  /** The shown package's first day (a renewal may start later). */
+  startsOn: string | null;
   endsOn: string | null;
   remaining: number | null;
   inside: boolean;
@@ -221,10 +226,12 @@ export type MemberListRow = {
   visitsTotal: number;
   /** Visits today, when `today` was given. */
   visitsToday: number;
+  /** Checked in and out today (when `today` was given): with one visit a day, no check-in until tomorrow. */
+  doneToday: boolean;
 };
 
 export type MemberListFilter = {
-  /** active: a package running today · ending: ends within `endingDays` · ended: last package ended, nothing since · none: never bought one · pending: waiting for payment */
+  /** active: a package running today · ending: ending soon (see endingSoonSql) · ended: last package ended, nothing since · none: never bought one · pending: waiting for payment */
   package?: "active" | "ending" | "ended" | "none" | "pending";
   /** Owes money (any issued invoice not fully paid or written off). */
   owes?: boolean;
@@ -251,7 +258,8 @@ export async function listMembers(
     filter?: MemberListFilter;
     sort?: MemberListSort;
     /** Days ahead that count as "ending" (the club's alert window). */
-    endingDays?: number;
+    /** The club's alert days and low-visits number, for "ending soon". */
+    alerts?: Pick<RuleValues, "alerts.expiryDays" | "alerts.lowVisits">;
   },
 ): Promise<{ rows: MemberListRow[]; total: number }> {
   const today = input.today ?? { from: new Date(0), to: new Date(0) };
@@ -268,11 +276,8 @@ export async function listMembers(
     if (f.package === "pending") return sql`exists (select 1 from app.subscriptions s where s.member_id = ${members.id} and s.status = 'pending_payment')`;
     if (f.package === "none") return sql`not exists (select 1 from app.subscriptions s where s.member_id = ${members.id} and s.status in ('active', 'expired', 'pending_payment'))`;
     if (!day) return undefined;
-    if (f.package === "ending") {
-      const horizon = addDaysToDateString(day, input.endingDays ?? 7);
-      return sql`exists (select 1 from app.subscriptions s where s.member_id = ${members.id} and s.status = 'active' and s.ends_on >= ${day} and s.ends_on <= ${horizon})
-        and not exists (select 1 from app.subscriptions s2 where s2.member_id = ${members.id} and s2.status in ('active', 'pending_payment') and (s2.starts_on is null or s2.starts_on > ${day}))`;
-    }
+    // The same "ending soon" as the dashboard and Renewals.
+    if (f.package === "ending") return sql`exists (select 1 from app.subscriptions es where es.member_id = ${members.id} and ${endingSoonSql("es", day, input.alerts ?? { "alerts.expiryDays": 7, "alerts.lowVisits": 1 })})`;
     // ended: had a package, nothing running, starting later or waiting for payment.
     return sql`exists (select 1 from app.subscriptions s where s.member_id = ${members.id} and s.status in ('active', 'expired'))
       and not exists (select 1 from app.subscriptions s2 where s2.member_id = ${members.id} and s2.status in ('active', 'pending_payment') and (s2.ends_on is null or s2.ends_on >= ${day}))`;
@@ -294,10 +299,13 @@ export async function listMembers(
       : undefined,
     f.coachId ? eq(members.coachId, f.coachId) : undefined,
   );
-  const lastVisit = sql<Date | null>`(select max(v.check_in_at) from ${visitSessions} v where v.member_id = ${members.id} and v.reversed_at is null and coalesce(v.closed_reason, '') <> 'cancelled')`;
+  // Drizzle writes a column inside a select field of a one-table query as a
+  // bare "id", which a subquery reads as its own v.id: name the table.
+  const memberRef = sql.raw(`"members"."id"`);
+  const lastVisit = sql<Date | null>`(select max(v.check_in_at) from ${visitSessions} v where v.member_id = ${memberRef} and v.reversed_at is null and coalesce(v.closed_reason, '') <> 'cancelled')`;
   const nextEnd = day
-    ? sql`(select min(s.ends_on) from app.subscriptions s where s.member_id = ${members.id} and s.status = 'active' and s.ends_on >= ${day})`
-    : sql`(select min(s.ends_on) from app.subscriptions s where s.member_id = ${members.id} and s.status = 'active')`;
+    ? sql`(select min(s.ends_on) from app.subscriptions s where s.member_id = ${memberRef} and s.status = 'active' and s.ends_on >= ${day})`
+    : sql`(select min(s.ends_on) from app.subscriptions s where s.member_id = ${memberRef} and s.status = 'active')`;
   const order =
     input.sort === "name"
       ? [asc(members.fullName)]
@@ -315,10 +323,11 @@ export async function listMembers(
       mobile: members.mobile,
       status: members.status,
       createdAt: members.createdAt,
-      inside: sql<boolean>`exists(select 1 from ${visitSessions} v where v.member_id = ${members.id} and v.status = 'open')`,
+      inside: sql<boolean>`exists(select 1 from ${visitSessions} v where v.member_id = ${memberRef} and v.status = 'open')`,
       lastVisitAt: lastVisit,
-      visitsTotal: sql<number>`(select count(*)::int from ${visitSessions} v where v.member_id = ${members.id} and v.reversed_at is null and coalesce(v.closed_reason, '') <> 'cancelled')`,
-      visitsToday: sql<number>`(select count(*)::int from ${visitSessions} v where v.member_id = ${members.id} and v.reversed_at is null and coalesce(v.closed_reason, '') <> 'cancelled' and v.check_in_at >= ${today.from.toISOString()}::timestamptz and v.check_in_at < ${today.to.toISOString()}::timestamptz)`,
+      visitsTotal: sql<number>`(select count(*)::int from ${visitSessions} v where v.member_id = ${memberRef} and v.reversed_at is null and coalesce(v.closed_reason, '') <> 'cancelled')`,
+      visitsToday: sql<number>`(select count(*)::int from ${visitSessions} v where v.member_id = ${memberRef} and v.reversed_at is null and coalesce(v.closed_reason, '') <> 'cancelled' and v.check_in_at >= ${today.from.toISOString()}::timestamptz and v.check_in_at < ${today.to.toISOString()}::timestamptz)`,
+      doneToday: sql<boolean>`exists(select 1 from ${visitSessions} v where v.member_id = ${memberRef} and v.status = 'closed' and v.reversed_at is null and coalesce(v.closed_reason, '') <> 'cancelled' and v.check_in_at >= ${today.from.toISOString()}::timestamptz and v.check_in_at < ${today.to.toISOString()}::timestamptz)`,
     })
     .from(members)
     .where(where)
@@ -343,6 +352,7 @@ export async function listMembers(
         visitsTotal: Number(r.visitsTotal),
         visitsToday: Number(r.visitsToday),
         packageName: sub ? String((sub.planSnapshot as { name?: string }).name ?? "Package") : null,
+        startsOn: sub?.startsOn ?? null,
         endsOn: sub?.endsOn ?? null,
         remaining: sub ? remaining : null,
       };

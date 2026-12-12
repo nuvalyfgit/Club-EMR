@@ -5,12 +5,13 @@
 import { randomBytes } from "crypto";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
-import { clinicSettings } from "@/lib/db/schema";
+import { clinicSettings, subscriptions } from "@/lib/db/schema";
 import { clinicAction } from "@/lib/auth/actions";
 import { can } from "@/lib/auth/clinic-session";
 import { AppError } from "@/lib/errors";
 import { idField, requiredText } from "@/lib/validation";
 import { cancelVisit, checkIn, checkOut, closeOverdueVisits, reverseVisit } from "@/features/attendance/attendance.service";
+import { visitsRemaining } from "@/features/attendance/visit-rules";
 import { clubScope } from "./club-context";
 
 export const checkInAction = clinicAction(
@@ -42,7 +43,11 @@ export const checkInAction = clinicAction(
       if (!replayed) {
         await audit(tx, { action: "CHECK_IN", targetType: "visit", targetId: visit.id, memberId: input.memberId, details: { source: "reception", billingStatus: visit.billingStatus } });
       }
-      return { visitId: visit.id, billingStatus: visit.billingStatus, replayed, overdue };
+      // For the message at the desk: "Pooja checked in · 3 visits left".
+      const [sub] = visit.subscriptionId
+        ? await tx.select({ visitsAllocated: subscriptions.visitsAllocated, visitsConsumed: subscriptions.visitsConsumed, visitsReserved: subscriptions.visitsReserved }).from(subscriptions).where(eq(subscriptions.id, visit.subscriptionId)).limit(1)
+        : [];
+      return { visitId: visit.id, billingStatus: visit.billingStatus, replayed, overdue, visitsLeft: sub ? visitsRemaining(sub) : null };
     }),
 );
 

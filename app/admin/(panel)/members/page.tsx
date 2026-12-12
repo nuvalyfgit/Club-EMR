@@ -48,7 +48,7 @@ export default async function AdminMembersPage({ searchParams }: { searchParams:
       todayDate: scope.today,
       filter,
       sort: "newest",
-      endingDays: scope.rules["alerts.expiryDays"],
+      alerts: scope.rules,
     }),
   );
   const all = pages
@@ -64,7 +64,6 @@ export default async function AdminMembersPage({ searchParams }: { searchParams:
     <PageShell>
       <PageHeader
         icon={Users}
-        eyebrow={ctx.orgName}
         title="Members"
         description={filtered ? `${total.toLocaleString()} match${total === 1 ? "" : "es"}${q ? ` for “${q}”` : ""}.` : `${total.toLocaleString()} members in the selected clubs, newest first.`}
         actions={

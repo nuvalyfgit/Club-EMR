@@ -40,7 +40,7 @@ export function CreateOperatorDialog() {
           <UserPlus className="h-4 w-4" /> Add operator
         </button>
       </DialogTrigger>
-      <DialogContent className="rounded-3xl sm:max-w-lg" data-accent="platform">
+      <DialogContent className="rounded-2xl sm:max-w-lg" data-accent="platform">
         <DialogHeader>
           <DialogTitle>{secret ? "Operator created" : "Add operator"}</DialogTitle>
           <DialogDescription>Operators sign in at /platform/login with their own one-hour sessions.</DialogDescription>
@@ -148,7 +148,7 @@ export function ResetOperatorPasswordDialog({ id, email }: { id: string; email: 
           <KeyRound className="h-3.5 w-3.5" /> New password
         </button>
       </DialogTrigger>
-      <DialogContent className="rounded-3xl sm:max-w-lg" data-accent="platform">
+      <DialogContent className="rounded-2xl sm:max-w-lg" data-accent="platform">
         <DialogHeader>
           <DialogTitle>New password for {email}</DialogTitle>
           <DialogDescription>Issues a one-time password and ends their current sessions. This is audited.</DialogDescription>

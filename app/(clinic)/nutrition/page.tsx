@@ -30,7 +30,6 @@ export default async function NutritionPage({ searchParams }: { searchParams: Pr
     <PageShell>
       <PageHeader
         icon={Apple}
-        eyebrow={data.club.displayName}
         title="Nutrition"
         description="Body-composition assessments and reports."
         actions={

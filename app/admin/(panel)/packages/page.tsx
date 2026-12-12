@@ -78,7 +78,6 @@ export default async function AdminPackagesPage({ searchParams }: { searchParams
     <PageShell>
       <PageHeader
         icon={Ticket}
-        eyebrow={ctx.orgName}
         title="Packages"
         description="One package, offered at the clubs you choose, each with its own price."
         actions={rows.length > 0 && canEdit ? <PackageDialog initial={valuesFor()} currency={currency} /> : undefined}

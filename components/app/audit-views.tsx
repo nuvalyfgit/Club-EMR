@@ -62,7 +62,7 @@ export function DetailsCell({ details }: { details: Record<string, unknown> | nu
   );
 }
 
-const labelClass = "block text-xs font-semibold uppercase tracking-wider text-zinc-500";
+const labelClass = "block text-xs font-medium text-zinc-500";
 const fieldClass = cn(inputClass, "mt-1.5 h-10 normal-case tracking-normal");
 
 /** GET form: filters live in the URL, so a search can be bookmarked. */

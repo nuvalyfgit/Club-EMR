@@ -77,7 +77,7 @@ export function ActionMenu({
       </DropdownMenu>
       <Dialog open={!!current} onOpenChange={(next) => !next && setOpen(null)}>
         {current && (
-          <DialogContent className={cn("max-h-[92vh] overflow-y-auto rounded-3xl", current.wide ? "sm:max-w-2xl" : "sm:max-w-lg")}>
+          <DialogContent className={cn("max-h-[92vh] overflow-y-auto rounded-2xl", current.wide ? "sm:max-w-2xl" : "sm:max-w-lg")}>
             <DialogHeader>
               <DialogTitle className="text-xl">{current.title ?? current.label}</DialogTitle>
               {current.description && <DialogDescription>{current.description}</DialogDescription>}

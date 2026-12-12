@@ -1,10 +1,22 @@
 // Money is stored as NUMERIC(…, 2) and travels as a string; never as a float.
 import { DEFAULT_LOCALE } from "@/lib/format";
 
-export function formatMoney(amount: string | number | null | undefined, currency: string): string {
+/**
+ * ₹22,000 rather than ₹22,000.00: nobody at a club counter says the paise, so
+ * a whole amount drops them on screen. An amount with paise keeps both
+ * digits (₹180.50). Invoices and receipts pass `exact` so every line of a
+ * tax document shows two decimals.
+ */
+export function formatMoney(amount: string | number | null | undefined, currency: string, opts: { exact?: boolean } = {}): string {
   const value = typeof amount === "string" ? Number(amount) : (amount ?? 0);
+  const whole = !opts.exact && Number.isInteger(Math.round(value * 100) / 100);
   try {
-    return new Intl.NumberFormat(DEFAULT_LOCALE, { style: "currency", currency, maximumFractionDigits: 2 }).format(value);
+    return new Intl.NumberFormat(DEFAULT_LOCALE, {
+      style: "currency",
+      currency,
+      minimumFractionDigits: whole ? 0 : 2,
+      maximumFractionDigits: whole ? 0 : 2,
+    }).format(value);
   } catch {
     return `${currency} ${value.toFixed(2)}`;
   }

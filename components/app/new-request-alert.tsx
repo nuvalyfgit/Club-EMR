@@ -88,7 +88,7 @@ export function NewRequestAlert({ pending }: { pending: number }) {
       <button
         type="button"
         onClick={toggle}
-        className="fixed bottom-4 right-4 z-40 hidden h-9 w-9 items-center justify-center rounded-full border border-zinc-200 bg-white/90 text-zinc-500 shadow-sm hover:text-zinc-900 md:flex dark:border-zinc-800 dark:bg-zinc-900/90 dark:hover:text-white"
+        className="relative inline-flex h-9 w-9 items-center justify-center rounded-lg text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 dark:hover:bg-zinc-900 dark:hover:text-white"
         aria-label={muted ? "Turn on the sound for new requests" : "Turn off the sound for new requests"}
         title={muted ? "Sound for new requests: off" : "Sound for new requests: on"}
       >

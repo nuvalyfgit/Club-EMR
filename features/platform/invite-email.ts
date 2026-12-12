@@ -28,11 +28,11 @@ export function adminInviteEmail(input: { name: string; email: string; organizat
   const html = `<!doctype html><html><body style="margin:0;background:#f2f6f6;font-family:Arial,Helvetica,sans-serif;color:#1d2b32">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:32px 16px">
 <table role="presentation" width="100%" style="max-width:520px;background:#ffffff;border-radius:16px;border:1px solid #d9e4e3" cellpadding="0" cellspacing="0">
-<tr><td style="padding:28px 28px 8px;font-size:13px;font-weight:bold;letter-spacing:1px;color:#0b7a78">NUVALYF</td></tr>
+<tr><td style="padding:28px 28px 8px;font-size:13px;font-weight:bold;letter-spacing:1px;color:#01787b">NUVALYF</td></tr>
 <tr><td style="padding:0 28px;font-size:20px;font-weight:bold">Your Admin panel is ready</td></tr>
 <tr><td style="padding:12px 28px 0;font-size:15px;line-height:1.5">Hello ${name}, the NuvaLyf Admin panel for <strong>${org}</strong> is ready.</td></tr>
-<tr><td style="padding:20px 28px 0"><a href="${url}" style="display:inline-block;background:#0b7a78;color:#ffffff;text-decoration:none;font-weight:bold;padding:12px 20px;border-radius:10px">Open the Admin panel</a></td></tr>
-<tr><td style="padding:16px 28px 0;font-size:14px;line-height:1.6">Address: <a href="${url}" style="color:#0b7a78">${url}</a><br>Email: ${email}</td></tr>
+<tr><td style="padding:20px 28px 0"><a href="${url}" style="display:inline-block;background:#01787b;color:#ffffff;text-decoration:none;font-weight:bold;padding:12px 20px;border-radius:10px">Open the Admin panel</a></td></tr>
+<tr><td style="padding:16px 28px 0;font-size:14px;line-height:1.6">Address: <a href="${url}" style="color:#01787b">${url}</a><br>Email: ${email}</td></tr>
 <tr><td style="padding:16px 28px 0;font-size:14px;line-height:1.5">Your first password is given to you separately by NuvaLyf. You will choose your own password when you first sign in. We recommend turning on two-step sign-in from My account.</td></tr>
 <tr><td style="padding:16px 28px 28px;font-size:13px;line-height:1.5;color:#5b6c71">${support}</td></tr>
 </table></td></tr></table></body></html>`;

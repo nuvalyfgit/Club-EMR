@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { AlertTriangle, Banknote, Calculator, Download, MessageCircle, Printer, Receipt, Search, Users, Wallet } from "lucide-react";
+import { AlertTriangle, Banknote, Calculator, Download, MessageCircle, Printer, ReceiptIndianRupee as Receipt, Search, Users, Wallet } from "lucide-react";
 import { buttonClass } from "@/components/app/buttons";
 import { DataTable } from "@/components/app/data-table";
 import { LiveRefresh } from "@/components/app/live-refresh";
@@ -136,9 +136,9 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
   return (
     <PageShell>
       <LiveRefresh src="/api/live/club" />
-      <PageHeader icon={Receipt} eyebrow={data.club.displayName} title="Billing" description={single ? formatDate(data.from, "UTC") : `${formatDate(data.from, "UTC")} to ${formatDate(data.to, "UTC")}`} />
+      <PageHeader icon={Receipt} title="Billing" description={single ? formatDate(data.from, "UTC") : `${formatDate(data.from, "UTC")} to ${formatDate(data.to, "UTC")}`} />
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
         <StatCard label={single && data.from === data.today ? "Collected today" : "Collected"} value={money(data.collected.total)} icon={Wallet} hint="Payments minus refunds" />
         {data.collected.byMethod.map((m) => (
           <StatCard key={m.method} label={METHOD_LABELS[m.method] ?? m.method} value={money(m.net)} icon={Banknote} hint={`${m.count} payment${m.count === 1 ? "" : "s"}`} />
@@ -191,7 +191,7 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
           <DataTable
             rows={data.payments}
             rowKey={(p) => p.id}
-            empty={<EmptyState icon={Wallet} title="No payments" description="Payments taken at the desk appear here." />}
+            empty={<EmptyState icon={Wallet} title="No money in yet" description="Payments you take at the desk show up here, newest first." />}
             columns={[
               { key: "when", header: "When", sortValue: (p) => p.receivedAt, cell: (p) => (single ? formatTime(p.receivedAt, tz) : formatDateTime(p.receivedAt, tz)) },
               {
@@ -267,7 +267,7 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
           }
         >
           {data.close.length === 0 ? (
-            <EmptyState icon={Calculator} title="Nothing taken" description="No payments in this period." />
+            <EmptyState icon={Calculator} title="Nothing collected in these dates" description="Try a wider range of dates." />
           ) : (
             <div className="space-y-6">
               {data.close.map((s) => (
@@ -278,7 +278,7 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
                   </div>
                   <table className="w-full text-sm">
                     <thead>
-                      <tr className="text-left text-xs uppercase tracking-wider text-zinc-500">
+                      <tr className="text-left text-xs font-medium text-zinc-500">
                         <th className="px-5 py-2 font-semibold">Method</th>
                         <th className="px-5 py-2 text-right font-semibold">Payments</th>
                         <th className="px-5 py-2 text-right font-semibold">Received</th>
@@ -307,7 +307,7 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
 
       {tab === "due" && (
         <>
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
             <StatCard label="Total dues" value={money(data.dues.total)} icon={Wallet} hint={`${data.dues.invoices} invoice${data.dues.invoices === 1 ? "" : "s"}`} />
             <StatCard label="Overdue" value={money(data.dues.overdue)} icon={AlertTriangle} hint="Past the due date" />
             <StatCard label="Members owing" value={data.dues.members} icon={Users} />

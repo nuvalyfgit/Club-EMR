@@ -95,10 +95,10 @@ export function verificationEmail(code: string, place: string): { subject: strin
   const html = `<!doctype html><html><body style="margin:0;background:#f2f6f6;font-family:Arial,Helvetica,sans-serif;color:#1d2b32">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:32px 16px">
 <table role="presentation" width="100%" style="max-width:480px;background:#ffffff;border-radius:16px;border:1px solid #d9e4e3" cellpadding="0" cellspacing="0">
-<tr><td style="padding:28px 28px 8px;font-size:13px;font-weight:bold;letter-spacing:1px;color:#0b7a78">NUVALYF</td></tr>
+<tr><td style="padding:28px 28px 8px;font-size:13px;font-weight:bold;letter-spacing:1px;color:#01787b">NUVALYF</td></tr>
 <tr><td style="padding:0 28px;font-size:20px;font-weight:bold">Confirm your email</td></tr>
 <tr><td style="padding:12px 28px 0;font-size:15px;line-height:1.5">Enter this code to confirm this address for your account at ${safePlace}:</td></tr>
-<tr><td style="padding:20px 28px"><div style="font-size:32px;font-weight:bold;letter-spacing:8px;font-family:Consolas,Menlo,monospace;color:#0b7a78">${code}</div></td></tr>
+<tr><td style="padding:20px 28px"><div style="font-size:32px;font-weight:bold;letter-spacing:8px;font-family:Consolas,Menlo,monospace;color:#01787b">${code}</div></td></tr>
 <tr><td style="padding:0 28px 28px;font-size:13px;line-height:1.5;color:#5b6c71">It expires in ${minutes} minutes. If you did not just sign in to NuvaLyf, ignore this email and tell your administrator.</td></tr>
 </table></td></tr></table></body></html>`;
   return { subject: `${code} is your NuvaLyf code`, text, html };

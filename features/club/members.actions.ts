@@ -2,6 +2,7 @@
 
 // Club panel: members and registration requests.
 import { z } from "zod";
+import { HEARD_FROM } from "@/features/members/heard-from";
 import { clinicAction } from "@/lib/auth/actions";
 import { can } from "@/lib/auth/clinic-session";
 import { memberConsents, members } from "@/lib/db/schema";
@@ -53,6 +54,7 @@ const addSchema = z.object({
   weightKg: optionalNumber(10, 400, "Weight"),
   heightCm: optionalNumber(50, 250, "Height"),
   referredBy: optionalText(200),
+  heardFrom: z.union([z.literal(""), z.enum(HEARD_FROM)]).optional().transform((v) => v || null),
   guardianName: optionalText(100),
   guardianMobile: optionalMobile,
   /** The member (or their guardian) read the club's privacy notice and agreed. */
@@ -64,6 +66,7 @@ export const addMemberAction = clinicAction({ name: "member.add", permission: "m
     const { club, rules, today } = await clubScope(tx, session.clinicId);
     if (!input.consent) throw new AppError("The member must agree to the privacy notice before their details are saved.", { consent: "Required" });
     const problems = { ...registrationProblems({ fullName: input.fullName, age: input.age, weightKg: input.weightKg }, rules), ...guardianProblems(input) };
+    if (rules["registration.askReferredBy"] && !input.heardFrom) problems.heardFrom = "Choose how they heard about the club.";
     if (Object.keys(problems).length) throw new AppError(Object.values(problems)[0], problems);
     const minor = input.age !== null && input.age < 18;
     const member = await createMember(
@@ -78,6 +81,7 @@ export const addMemberAction = clinicAction({ name: "member.add", permission: "m
         weightKg: input.weightKg,
         heightCm: input.heightCm,
         referredBy: input.referredBy ?? null,
+        heardFrom: input.heardFrom,
         details: minor ? { guardianName: input.guardianName ?? undefined, guardianMobile: input.guardianMobile } : null,
         source: "reception",
         approvedBy: session.userId,
@@ -187,14 +191,33 @@ export const forgetDevicesAction = clinicAction({ name: "member.forget_devices",
 // Registration requests
 // ---------------------------------------------------------------------------
 
-export const approveRequestAction = clinicAction({ name: "registration.approve", permission: "registrations:review", schema: z.object({ requestId: idField, fullName: optionalText(100) }) }, async ({ session, db, audit }, input) =>
-  db(async (tx) => {
-    const { club, rules, today } = await clubScope(tx, session.clinicId);
-    const { member, visitOpened } = await approveRequest(tx, club, input.requestId, { type: "staff", id: session.userId }, rules, today, { fullName: input.fullName });
-    await audit(tx, { action: "REGISTRATION_APPROVED", targetType: "registration", targetId: input.requestId, memberId: member.id, details: { memberCode: member.memberCode, nameCorrected: input.fullName ? true : undefined } });
-    if (visitOpened) await audit(tx, { action: "CHECK_IN", targetType: "member", targetId: member.id, memberId: member.id, details: { source: "approval" } });
-    return { memberId: member.id, memberCode: member.memberCode, visitOpened };
-  }),
+/**
+ * Approves a request with reception's choice for today (BL: new member options):
+ * single = a paid single visit (checked in, to bill), trial = a free trial
+ * visit, package = no visit yet (Sell package opens next and can check them
+ * in), none = approve only. Without a choice the club's first-visit rule decides.
+ */
+export const approveRequestAction = clinicAction(
+  {
+    name: "registration.approve",
+    permission: "registrations:review",
+    schema: z.object({ requestId: idField, fullName: optionalText(100), firstVisit: z.enum(["single", "trial", "package", "none"]).optional() }),
+  },
+  async ({ session, db, audit }, input) =>
+    db(async (tx) => {
+      const { club, rules, today } = await clubScope(tx, session.clinicId);
+      if ((input.firstVisit === "single" || input.firstVisit === "trial") && !can(session, "attendance:manage")) {
+        throw new AppError("You are not allowed to check members in. Approve only, or ask a Club Manager.");
+      }
+      if (input.firstVisit === "trial" && !can(session, "attendance:free_trial")) {
+        throw new AppError("You are not allowed to give free trial visits. Ask a Club Manager.");
+      }
+      const firstVisit = input.firstVisit === "single" ? "to_bill" : input.firstVisit === "trial" ? "free_trial" : input.firstVisit ? "none" : undefined;
+      const { member, visitId, nameCorrected } = await approveRequest(tx, club, input.requestId, { type: "staff", id: session.userId }, rules, today, { fullName: input.fullName }, firstVisit);
+      await audit(tx, { action: "REGISTRATION_APPROVED", targetType: "registration", targetId: input.requestId, memberId: member.id, details: { memberCode: member.memberCode, nameCorrected: nameCorrected || undefined, firstVisit: input.firstVisit ?? "club_rule" } });
+      if (visitId) await audit(tx, { action: "CHECK_IN", targetType: "visit", targetId: visitId, memberId: member.id, details: { source: "approval" } });
+      return { memberId: member.id, memberCode: member.memberCode, visitOpened: visitId !== null, visitId, firstVisit: input.firstVisit ?? null };
+    }),
 );
 
 export const rejectRequestAction = clinicAction(

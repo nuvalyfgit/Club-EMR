@@ -106,7 +106,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ kind
         const filter: MemberListFilter = { package: PACKAGES.find((p) => p === get("package")), owes: get("owes") === "1" || undefined };
         const q = get("q")?.slice(0, 100);
         Object.assign(filters, { q, status, package: filter.package, owes: get("owes") });
-        const list = await listMembers(tx, { q, status, limit: CSV_MAX_ROWS + 1, offset: 0, today: dayRange(today, today, tz), todayDate: today, filter, sort: "newest", endingDays: rules["alerts.expiryDays"] });
+        const list = await listMembers(tx, { q, status, limit: CSV_MAX_ROWS + 1, offset: 0, today: dayRange(today, today, tz), todayDate: today, filter, sort: "newest", alerts: rules });
         return {
           name: ["members", today],
           rows: list.rows.map((m) => ({

@@ -35,7 +35,6 @@ export default async function AdminClubsPage() {
     <PageShell>
       <PageHeader
         icon={Building2}
-        eyebrow={ctx.orgName}
         title="Clubs"
         description={ctx.maxClubs !== null ? `${ctx.clubs.length} of ${ctx.maxClubs} clubs on your plan.` : `${ctx.clubs.length} club${ctx.clubs.length === 1 ? "" : "s"}.`}
         actions={

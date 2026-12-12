@@ -131,7 +131,7 @@ export function FormDialog({
           {trigger}
         </button>
       </DialogTrigger>
-      <DialogContent className={cn("max-h-[92vh] overflow-y-auto rounded-3xl", wide ? "sm:max-w-2xl" : "sm:max-w-lg")}>
+      <DialogContent className={cn("max-h-[92vh] overflow-y-auto rounded-2xl", wide ? "sm:max-w-2xl" : "sm:max-w-lg")}>
         <DialogHeader>
           <DialogTitle className="text-xl">{title}</DialogTitle>
           {description && <DialogDescription>{description}</DialogDescription>}

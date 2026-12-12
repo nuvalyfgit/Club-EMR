@@ -57,7 +57,7 @@ export async function exportMemberData(tx: Tx, memberId: string, options: { incl
     payments: pays.map((p) => ({ kind: p.kind, method: p.method, amount: p.amount, reference: p.reference, receivedAt: p.receivedAt })),
     visits: visits.map((v) => ({ checkInAt: v.checkInAt, checkOutAt: v.checkOutAt, minutes: v.durationMinutes, billing: v.billingStatus, status: v.status })),
     consents: consents.map((c) => ({ purpose: c.purpose, noticeVersion: c.noticeVersion, granted: c.granted, source: c.source, at: c.createdAt })),
-    registration: requests.map((r) => ({ submittedAt: r.submittedAt, status: r.status, fullName: r.fullName, mobile: r.mobile, email: r.email, age: r.age, weightKg: r.weightKg, heightCm: r.heightCm, referredBy: r.referredBy, details: r.details })),
+    registration: requests.map((r) => ({ submittedAt: r.submittedAt, status: r.status, fullName: r.fullName, mobile: r.mobile, email: r.email, age: r.age, weightKg: r.weightKg, heightCm: r.heightCm, referredBy: r.referredBy, heardFrom: r.heardFrom, details: r.details })),
     followUps: followups.map((f) => ({ topic: f.topic, channel: f.channel, note: f.note, nextOn: f.nextOn, at: f.createdAt })),
     nutritionAssessments: assessments ?? "Not included: the person exporting has no access to nutrition details.",
   };

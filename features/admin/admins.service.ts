@@ -136,9 +136,20 @@ export async function activeAdminCount(tx: Tx): Promise<number> {
 }
 
 /** An admin's own name and sign-in email (My account). Other sessions sign in again when the email changes. */
-export async function updateOwnProfile(tx: Tx, adminId: string, input: { name: string; email: string }): Promise<{ emailChanged: boolean; sessionVersion: number }> {
+const WRONG_PASSWORD = "That password is not right.";
+
+/** Asked before an admin edits their own profile. Throws when the password is wrong. */
+export async function checkAdminPassword(tx: Tx, adminId: string, password: string): Promise<void> {
+  const [admin] = await tx.select({ passwordHash: admins.passwordHash }).from(admins).where(eq(admins.id, adminId)).limit(1);
+  if (!admin) throw new AppError("Account not found.");
+  if (!(await verifyPassword(admin.passwordHash, password))) throw new AppError(WRONG_PASSWORD, { currentPassword: WRONG_PASSWORD });
+}
+
+/** The admin's own name and email, saved only with their current password. */
+export async function updateOwnProfile(tx: Tx, adminId: string, input: { name: string; email: string; currentPassword: string }): Promise<{ emailChanged: boolean; sessionVersion: number }> {
   const [current] = await tx.select().from(admins).where(eq(admins.id, adminId)).for("update").limit(1);
   if (!current) throw new AppError("Account not found.");
+  if (!(await verifyPassword(current.passwordHash, input.currentPassword))) throw new AppError(WRONG_PASSWORD, { currentPassword: WRONG_PASSWORD });
   const email = input.email.trim().toLowerCase();
   const emailChanged = email !== current.email.toLowerCase();
   try {

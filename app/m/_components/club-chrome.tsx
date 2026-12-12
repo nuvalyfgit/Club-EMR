@@ -1,6 +1,7 @@
 // The club's header and footer on the member's own pages (/m and /r): logo,
 // name, contact, opening hours and "Powered by NuvaLyf" (MB-18, MB-20).
-import { Clock, Leaf, MapPin, MessageCircle, Phone } from "lucide-react";
+import { Clock, MapPin, MessageCircle, Phone } from "lucide-react";
+import { BrandMark } from "@/components/app/brand";
 import type { Lang, MemberText } from "@/lib/i18n/member";
 import { whatsappLink } from "@/lib/phone";
 import type { ClubFace } from "@/features/member/member-page";
@@ -13,11 +14,9 @@ export function ClubHeader({ face, subtitle, lang, t, qrToken }: { face: Pick<Cl
       <div className="flex min-w-0 items-center gap-3">
         {face.logo ? (
           // eslint-disable-next-line @next/next/no-img-element -- the club's own logo, a small data: URL
-          <img src={face.logo} alt="" width={48} height={48} className="h-12 w-12 flex-shrink-0 rounded-2xl bg-white object-contain shadow-lg" />
+          <img src={face.logo} alt="" width={48} height={48} className="h-12 w-12 flex-shrink-0 rounded-2xl bg-white object-contain shadow-sm" />
         ) : (
-          <div className="accent-gradient flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-2xl shadow-lg">
-            <Leaf className="h-6 w-6 text-white" aria-hidden />
-          </div>
+          <BrandMark className="h-12 w-12 rounded-2xl p-2" />
         )}
         <div className="min-w-0">
           <p className="line-clamp-2 break-words text-lg font-semibold leading-snug text-zinc-900 dark:text-white">{face.name}</p>
@@ -66,7 +65,7 @@ export function ClubFooter({ face, t }: { face: ClubFace; t: MemberText }) {
 /** A one-card message page (unknown link, club closed). */
 export function MessageCard({ title, text }: { title: string; text: string }) {
   return (
-    <div className="rounded-3xl border border-white/60 bg-white/95 p-5 text-center shadow-xl sm:p-8 dark:border-zinc-800 dark:bg-zinc-900/95">
+    <div className="rounded-2xl border border-zinc-200 bg-white p-5 text-center shadow-sm sm:p-8 dark:border-zinc-800 dark:bg-zinc-900">
       <h1 className="text-xl font-semibold text-zinc-900 dark:text-white">{title}</h1>
       <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-400">{text}</p>
     </div>

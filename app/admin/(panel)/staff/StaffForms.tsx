@@ -119,7 +119,7 @@ export function AddStaffDialog({ clubs, roles, defaultClubId }: { clubs: ClubOpt
           <UserPlus className="h-4 w-4" /> Add staff
         </button>
       </DialogTrigger>
-      <DialogContent className="max-h-[92vh] overflow-y-auto rounded-3xl sm:max-w-2xl" data-accent="admin">
+      <DialogContent className="max-h-[92vh] overflow-y-auto rounded-2xl sm:max-w-2xl" data-accent="admin">
         <DialogHeader>
           <DialogTitle className="text-xl">{created ? (single ? "Account created" : `${created.accounts.length} accounts created`) : "Add a staff member"}</DialogTitle>
           <DialogDescription>
@@ -171,7 +171,7 @@ export function EditStaffDialog({ clubId, values, roles }: { clubId: string; val
           <Pencil className="h-4 w-4" />
         </button>
       </DialogTrigger>
-      <DialogContent className="max-h-[92vh] overflow-y-auto rounded-3xl sm:max-w-2xl" data-accent="admin">
+      <DialogContent className="max-h-[92vh] overflow-y-auto rounded-2xl sm:max-w-2xl" data-accent="admin">
         <DialogHeader>
           <DialogTitle className="text-xl">Edit {values.firstName} {values.lastName}</DialogTitle>
           <DialogDescription>Role changes apply at their next page load.</DialogDescription>
@@ -227,7 +227,7 @@ export function ReissuePasswordDialog({ clubId, userId, email }: { clubId: strin
           <KeyRound className="h-4 w-4" />
         </button>
       </DialogTrigger>
-      <DialogContent className="rounded-3xl sm:max-w-lg" data-accent="admin">
+      <DialogContent className="rounded-2xl sm:max-w-lg" data-accent="admin">
         <DialogHeader>
           <DialogTitle>New password for {email}</DialogTitle>
           <DialogDescription>Their current password and every open session stop working immediately.</DialogDescription>

@@ -39,7 +39,6 @@ export default async function AdminNutritionRangesPage({ searchParams }: { searc
     <PageShell>
       <PageHeader
         icon={Scale}
-        eyebrow={ctx.orgName}
         title="Nutrition ranges"
         description={`The boundaries that mark each measurement Low, Normal or High on reports. Editing ${target}.`}
         actions={pages.length > 0 ? <RangeDialog clubIds={clubIds} target={target} /> : undefined}

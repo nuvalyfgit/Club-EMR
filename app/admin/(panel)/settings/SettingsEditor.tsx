@@ -326,7 +326,7 @@ export function SettingsEditor({ mode, clubs, rules, canEdit, clubTotal = 0, loc
       )}
 
       <Dialog open={reviewing} onOpenChange={(o) => !pending && setReviewing(o)}>
-        <DialogContent className="max-h-[92vh] overflow-y-auto rounded-3xl sm:max-w-2xl" data-accent="admin">
+        <DialogContent className="max-h-[92vh] overflow-y-auto rounded-2xl sm:max-w-2xl" data-accent="admin">
           <DialogHeader>
             <DialogTitle className="text-xl">Review changes</DialogTitle>
             <DialogDescription>

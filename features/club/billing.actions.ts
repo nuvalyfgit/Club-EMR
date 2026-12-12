@@ -6,7 +6,10 @@ import { z } from "zod";
 import { clinicAction } from "@/lib/auth/actions";
 import { can } from "@/lib/auth/clinic-session";
 import { AppError } from "@/lib/errors";
-import { idField, optionalMoney, optionalText, requiredText } from "@/lib/validation";
+import { checkbox, idField, optionalMoney, optionalText, requiredText } from "@/lib/validation";
+import { checkIn, openVisitFor, VisitDoneError } from "@/features/attendance/attendance.service";
+import { pickSubscription } from "@/features/attendance/visit-rules";
+import { memberSubscriptions } from "@/features/billing/subscriptions.service";
 import {
   billVisit,
   cancelPackage,
@@ -61,12 +64,15 @@ export const sellPackageAction = clinicAction(
       dueOn: optionalDate,
       discount: optionalMoney,
       discountReason: optionalText(200),
+      /** Also check the member in on the new package (a new member buying at the desk). */
+      checkInNow: checkbox,
       ...paymentFields,
     }),
   },
   async ({ session, db, audit }, input) =>
     db(async (tx) => {
       const { club, rules, today } = await clubScope(tx, session.clinicId);
+      if (input.checkInNow && !can(session, "attendance:manage")) throw new AppError("You are not allowed to check members in.");
       const payment = paymentFrom(input, rules);
       const result = await sellPackage(tx, {
         club,
@@ -88,9 +94,25 @@ export const sellPackageAction = clinicAction(
         targetType: "invoice",
         targetId: result.invoiceId,
         memberId: input.memberId,
-        details: { number: result.number, total: result.total, balance: result.balance, discount: input.discount ?? "0", startsOn: input.startsOn ?? null, dueOn: input.dueOn ?? null, status: result.activated ? "active" : "pending_payment" },
+        details: { number: result.number, total: result.total, balance: result.balance, discount: input.discount ?? "0", startsOn: input.startsOn ?? null, dueOn: input.dueOn ?? null, status: "active", coveredVisits: result.coveredVisits || undefined },
       });
-      return { invoiceId: result.invoiceId, number: result.number, total: result.total, balance: result.balance, activated: result.activated };
+      // "Check in now": only on a package that gives a visit today, so this never makes a visit to bill.
+      let checkedIn: "yes" | "starts_later" | "done_today" | "inside" | null = null;
+      if (input.checkInNow) {
+        if (await openVisitFor(tx, input.memberId)) checkedIn = "inside";
+        else if (!pickSubscription(await memberSubscriptions(tx, input.memberId), today)) checkedIn = "starts_later";
+        else {
+          try {
+            const { visit } = await checkIn(tx, { memberId: input.memberId, source: "reception", actor: { type: "staff", id: session.userId }, today, rules, timeZone: club.timezone });
+            await audit(tx, { action: "CHECK_IN", targetType: "visit", targetId: visit.id, memberId: input.memberId, details: { source: "reception", billingStatus: visit.billingStatus, with: "package_sale" } });
+            checkedIn = "yes";
+          } catch (error) {
+            if (!(error instanceof VisitDoneError)) throw error;
+            checkedIn = "done_today";
+          }
+        }
+      }
+      return { invoiceId: result.invoiceId, number: result.number, total: result.total, balance: result.balance, activated: result.activated, coveredVisits: result.coveredVisits, checkedIn };
     }),
 );
 

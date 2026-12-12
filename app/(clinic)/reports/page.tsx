@@ -78,7 +78,6 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
     <PageShell>
       <PageHeader
         icon={BarChart3}
-        eyebrow={club.displayName}
         title="Reports"
         description={`${formatDate(period.from, tz)} to ${formatDate(period.to, tz)}`}
         actions={
@@ -99,14 +98,14 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
         }
       />
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
         <StatCard label="Visits" value={data.totals.visits.toLocaleString()} icon={Users} hint={[`${data.totals.activeMembers} members visited`, change(data.totals.visits, data.previous.visits)].filter(Boolean).join(" · ")} />
         <StatCard label="New members" value={data.totals.newMembers} icon={UserPlus} hint={change(data.totals.newMembers, data.previous.newMembers)} />
         <StatCard label="Collected" value={money(data.totals.collected)} icon={Wallet} hint={change(Number(data.totals.collected), Number(data.previous.collected))} />
         <StatCard label="Regular visitors" value={data.regulars} icon={Repeat} hint={`${data.rules["alerts.regularVisits"]}+ visits in ${data.rules["alerts.regularDays"]} days`} />
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
         <StatCard label="Active paying members" value={data.kpi.activePaying} icon={Gauge} hint="A package running today" />
         <StatCard
           label="Renewal rate"
@@ -163,7 +162,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
             ))}
           </dl>
           <div>
-            <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-zinc-500">Collected by method</p>
+            <p className="mb-2 text-xs font-medium text-zinc-500">Collected by method</p>
             {data.byMethod.length === 0 ? (
               <p className="text-sm text-zinc-500">Nothing collected.</p>
             ) : (
@@ -180,7 +179,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
             )}
           </div>
           <div>
-            <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-zinc-500">All dues today, by age</p>
+            <p className="mb-2 text-xs font-medium text-zinc-500">All dues today, by age</p>
             <dl className="space-y-2 text-sm">
               {[
                 { label: "Up to 30 days", value: data.dues.ages.d0to30 },

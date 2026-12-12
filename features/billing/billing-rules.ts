@@ -41,7 +41,7 @@ export function paymentStatus(invoice: { status: string; total: string; amountPa
   return paid > 0 ? "partial" : "pending";
 }
 
-export const PAYMENT_STATUS_LABELS: Record<PaymentStatus, string> = { paid: "Paid", partial: "Partial", pending: "Pending", closed: "Closed", void: "Void" };
+export const PAYMENT_STATUS_LABELS: Record<PaymentStatus, string> = { paid: "Paid", partial: "Partly paid", pending: "Unpaid", closed: "Closed", void: "Void" };
 
 /** What is still owed on an invoice: total less payments and anything written off. */
 export function balanceDue(invoice: { total: string; amountPaid: string; writtenOff: string }): string {
@@ -118,17 +118,6 @@ export function amountInWords(amount: string): string {
   const rupees = Math.floor(minor / 100);
   const paise = minor % 100;
   return `Rupees ${numberInWords(rupees)}${paise ? ` and ${belowHundred(paise)} Paise` : ""} Only`;
-}
-
-/** Whether payments so far activate the package, by the club's rule. */
-export function shouldActivate(input: { total: string; amountPaid: string; rule: string; percent: number }): boolean {
-  const total = toMinor(input.total);
-  const paid = toMinor(input.amountPaid);
-  if (total === 0) return true;
-  if (input.rule === "sale") return true;
-  if (input.rule === "any") return paid > 0;
-  if (input.rule === "percent") return paid * 100 >= total * input.percent;
-  return paid >= total;
 }
 
 /** Discount as a percentage of the price, rounded up to 2 decimals. */

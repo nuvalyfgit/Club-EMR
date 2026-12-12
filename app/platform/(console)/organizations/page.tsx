@@ -85,7 +85,6 @@ export default async function OrganizationsPage({ searchParams }: { searchParams
     <PageShell>
       <PageHeader
         icon={Building2}
-        eyebrow="Super Admin"
         title="Organisations"
         description="Each client organisation, its plan, its subscription and its clubs. Counts only: member data is never shown here."
         actions={
@@ -106,11 +105,11 @@ export default async function OrganizationsPage({ searchParams }: { searchParams
 
       <Panel>
         <form role="search" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[2fr_1fr_1fr_1fr_auto] lg:items-end">
-          <label className="block text-xs font-semibold uppercase tracking-wider text-zinc-500">
+          <label className="block text-xs font-medium text-zinc-500">
             Search
             <input name="q" defaultValue={params.q ?? ""} placeholder="Name or code" className={cn(inputClass, "mt-1.5 h-11 normal-case tracking-normal")} />
           </label>
-          <label className="block text-xs font-semibold uppercase tracking-wider text-zinc-500">
+          <label className="block text-xs font-medium text-zinc-500">
             State
             <select name="state" defaultValue={state} className={cn(inputClass, "mt-1.5 h-11 normal-case tracking-normal")}>
               {Object.entries(STATES).map(([value, label]) => (
@@ -120,7 +119,7 @@ export default async function OrganizationsPage({ searchParams }: { searchParams
               ))}
             </select>
           </label>
-          <label className="block text-xs font-semibold uppercase tracking-wider text-zinc-500">
+          <label className="block text-xs font-medium text-zinc-500">
             Plan
             <select name="plan" defaultValue={planId} className={cn(inputClass, "mt-1.5 h-11 normal-case tracking-normal")}>
               <option value="">All plans</option>
@@ -132,7 +131,7 @@ export default async function OrganizationsPage({ searchParams }: { searchParams
               ))}
             </select>
           </label>
-          <label className="block text-xs font-semibold uppercase tracking-wider text-zinc-500">
+          <label className="block text-xs font-medium text-zinc-500">
             Sort
             <select name="sort" defaultValue={sort} className={cn(inputClass, "mt-1.5 h-11 normal-case tracking-normal")}>
               {Object.entries(SORTS).map(([value, label]) => (

@@ -20,12 +20,12 @@ export default async function ClubLayout({ children }: { children: React.ReactNo
       title={ctx.clinicName}
       panelLabel={ctx.roleNames.join(" · ") || "Club panel"}
       nav={nav}
-      user={{ name: ctx.displayName, subtitle: ctx.email }}
+      user={{ name: ctx.displayName, subtitle: ctx.roleNames.join(" · ") || undefined, email: ctx.email, accountHref: "/account" }}
       signOut={clinicSignOutAction}
+      headerActions={reviews ? <NewRequestAlert pending={pending} /> : undefined}
     >
       <OrgNoticeBanner organizationId={ctx.organizationId} audience="club" />
       {children}
-      {reviews && <NewRequestAlert pending={pending} />}
     </AppShell>
   );
 }

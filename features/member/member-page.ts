@@ -14,10 +14,10 @@ import { formatMoney, toMinor } from "@/lib/money";
 import { normalizeMobile, whatsappLink } from "@/lib/phone";
 import { qrDataUrl } from "@/lib/qr";
 import { toZonedDateTime } from "@/lib/time";
-import { memberDues, openVisitFor, recentVisitsFor } from "@/features/attendance/attendance.service";
+import { completedVisitToday, memberDues, openVisitFor, recentVisitsFor } from "@/features/attendance/attendance.service";
 import { formatDuration } from "@/features/attendance/visit-rules";
 import { balanceDue } from "@/features/billing/billing-rules";
-import { memberSubscriptions, settleExpired } from "@/features/billing/subscriptions.service";
+import { activatePending, memberSubscriptions, settleExpired } from "@/features/billing/subscriptions.service";
 import type { ClubScope } from "@/features/club/club-context";
 import type { Member } from "@/features/members/members.service";
 import { canSelfCheckIn, packageAlerts, packageView, upiLink, weightProgress } from "./member-status";
@@ -52,11 +52,15 @@ export async function clubFace(tx: Tx, scope: ClubScope): Promise<ClubFace> {
 
 export type StatusData = {
   firstName: string;
+  /** Today is their birthday (club's calendar), when the club has their date of birth. */
+  birthday: boolean;
   memberCode: string;
   /** Just approved and still on the phone that registered: say welcome and show the member ID. */
   welcome: boolean;
   inside: boolean;
   insideText: string;
+  /** Checked out today with the one-visit-a-day rule on: no check-in until tomorrow. */
+  doneToday: boolean;
   /** A visit left open on an earlier day (checking in closes it). */
   staleText: string | null;
   pkg: { name: string | null; usedText: string | null; left: number | null; lines: string[]; tone: "ok" | "warn" };
@@ -91,9 +95,12 @@ export async function memberStatus(
   const date = (d: string | Date) => formatDate(d, tz);
 
   await settleExpired(tx, member.id, today, rules);
+  await activatePending(tx, { memberId: member.id, rules, today, actor: null });
   const subs = await memberSubscriptions(tx, member.id);
   const open = await openVisitFor(tx, member.id);
   const stale = open && toZonedDateTime(open.checkInAt, tz).date < today ? open : null;
+  // One visit a day: once checked out today, the next check-in is tomorrow.
+  const doneToday = !open && rules["checkin.oncePerDay"] ? await completedVisitToday(tx, member.id, today, tz) : null;
 
   // What is owed on packages waiting for payment.
   const pendingInvoiceIds = subs.filter((s) => s.status === "pending_payment" && s.invoiceId).map((s) => s.invoiceId!);
@@ -153,7 +160,7 @@ export async function memberStatus(
 
   const alerts = packageAlerts(view, today, { expiryDays: rules["alerts.expiryDays"], lowVisits: rules["alerts.lowVisits"] }).map((a) => fmt(t[a.key], a.n !== undefined ? { n: a.n } : {}));
   const usable = view.kind === "running";
-  const canCheckIn = canSelfCheckIn(subs, today, rules["checkin.noPackage"]);
+  const canCheckIn = !doneToday && canSelfCheckIn(subs, today, rules["checkin.noPackage"]);
 
   // Dues (total less paid less written off) and the club's UPI.
   const owed = await memberDues(tx, member.id, today);
@@ -200,17 +207,19 @@ export async function memberStatus(
 
   return {
     firstName: member.fullName.split(" ")[0],
+    birthday: member.dateOfBirth !== null && member.dateOfBirth.slice(5) === today.slice(5),
     memberCode: member.memberCode,
     welcome: opts.via === "registration",
     inside: Boolean(open) && !stale,
-    insideText: open && !stale ? fmt(t.checkedInSince, { time: formatTime(open.checkInAt, tz) }) : t.notCheckedIn,
+    insideText: open && !stale ? fmt(t.checkedInSince, { time: formatTime(open.checkInAt, tz) }) : doneToday ? t.visitDone : t.notCheckedIn,
+    doneToday: Boolean(doneToday),
     staleText: stale ? fmt(t.staleVisit, { date: date(stale.checkInAt) }) : null,
     pkg,
     next: next ? fmt(t.nextPackage, { name: next.name, date: date(next.startsOn) }) : null,
     alerts,
     canCheckIn,
     checkInLabel: usable || !billSingle ? t.checkInBtn : fmt(t.checkInSingle, { price: singlePrice }),
-    cantReason: canCheckIn ? null : t.cantCheckIn,
+    cantReason: canCheckIn ? null : doneToday ? t.visitDoneText : t.cantCheckIn,
     dues,
     canRequestRenewal: view.kind !== "running" || alerts.length > 0,
     requireCode: rules["checkin.requireCode"],
@@ -301,6 +310,7 @@ export function requestInitial(r: RegistrationRequest) {
     email: r.email,
     dateOfBirth: r.extra?.dateOfBirth ?? null,
     referredBy: r.referredBy,
+    heardFrom: r.heardFrom,
     emergencyName: d.emergencyName ?? null,
     emergencyMobile: d.emergencyMobile ?? null,
     guardianName: d.guardianName ?? null,

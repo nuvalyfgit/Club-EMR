@@ -17,7 +17,7 @@ import { rateLimit } from "@/lib/rate-limit";
 import { checkbox, emailField, idField, passwordChangeSchema, passwordField, requiredText, stringList } from "@/lib/validation";
 import { getRequestMeta } from "@/lib/request";
 import { appOrigin } from "@/lib/app-url";
-import { activeAdminCount, changeAdminPassword, createAdmin, resetAdminMfa, resetAdminPassword, setAdminStatus, updateAdmin, updateOwnProfile } from "./admins.service";
+import { activeAdminCount, changeAdminPassword, checkAdminPassword, createAdmin, resetAdminMfa, resetAdminPassword, setAdminStatus, updateAdmin, updateOwnProfile } from "./admins.service";
 import { beginAdminMfaSetup, finishAdminMfaSetup, newAdminRecoveryCodes, turnOffAdminMfa } from "./admin-mfa.service";
 import { completeAdminPasswordReset, requestAdminPasswordReset } from "./admin-password-reset.service";
 import { CLUB_SELECTION_COOKIE } from "./club-selection";
@@ -156,9 +156,32 @@ export const resetAdminMfaAction = adminAction({ name: "admin.users.reset_mfa", 
 // My account: profile and two-step sign-in
 // ---------------------------------------------------------------------------
 
-export const updateOwnProfileAction = adminAction(
-  { name: "admin.account.profile", allowReadOnly: true, schema: z.object({ name: requiredText(200, "Name"), email: emailField }) },
+const currentPassword = z.string({ message: "Enter your password" }).min(1, "Enter your password").max(200);
+
+/** Counted outside the transaction: a wrong password rolls that back. */
+async function passwordTries(adminId: string) {
+  const { allowed } = await withAppConnection((conn) => rateLimit(conn, `password-confirm:admin:${adminId}`, { limit: 5, windowMs: 15 * 60_000 }));
+  if (!allowed) throw new AppError("Too many attempts. Wait 15 minutes and try again.");
+}
+
+export const confirmAdminPasswordAction = adminAction(
+  { name: "admin.account.confirmPassword", allowReadOnly: true, schema: z.object({ currentPassword }) },
   async ({ admin, db, audit }, input) => {
+    await passwordTries(admin.id);
+    try {
+      await db((tx) => checkAdminPassword(tx, admin.id, input.currentPassword));
+    } catch (error) {
+      await db((tx) => audit(tx, { action: "PASSWORD_CONFIRM_FAILED", targetType: "admin", targetId: admin.id, outcome: "denied" }));
+      throw error;
+    }
+    return { confirmed: true };
+  },
+);
+
+export const updateOwnProfileAction = adminAction(
+  { name: "admin.account.profile", allowReadOnly: true, schema: z.object({ currentPassword, name: requiredText(200, "Name"), email: emailField }) },
+  async ({ admin, db, audit }, input) => {
+    await passwordTries(admin.id);
     const result = await db(async (tx) => {
       const r = await updateOwnProfile(tx, admin.id, input);
       await audit(tx, { action: "ADMIN_PROFILE_UPDATED", targetType: "admin", targetId: admin.id, details: { emailChanged: r.emailChanged } });

@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { CalendarRange, Download, Receipt, Wallet } from "lucide-react";
+import { CalendarRange, Download, ReceiptIndianRupee as Receipt, Wallet } from "lucide-react";
 import { buttonClass } from "@/components/app/buttons";
 import { DataTable } from "@/components/app/data-table";
 import { EmptyState, PageHeader, PageShell, Panel, StatCard } from "@/components/app/page";
@@ -110,7 +110,6 @@ export default async function AdminFinancePage({ searchParams }: { searchParams:
     <PageShell>
       <PageHeader
         icon={Receipt}
-        eyebrow={ctx.orgName}
         title="Finance"
         description={view === "due" ? "What members owe today, across the selected clubs." : period ? `${formatDate(period.from, ctx.orgTimezone)} to ${formatDate(period.to, ctx.orgTimezone)}` : undefined}
         actions={
@@ -140,7 +139,7 @@ export default async function AdminFinancePage({ searchParams }: { searchParams:
           </div>
         }
       />
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3">
         <StatCard label="Owed today" value={owed} icon={Receipt} hint={`Overdue ${overdue}`} />
         <StatCard label="Owed by age" value={ages("d61plus")} icon={Receipt} hint={`Over 60 days. 31–60 days: ${ages("d31to60")} · up to 30 days: ${ages("d0to30")}`} />
         {view !== "due" && (

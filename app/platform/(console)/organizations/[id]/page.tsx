@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowLeft, Building2, Download, Receipt } from "lucide-react";
+import { ArrowLeft, Building2, Download, ReceiptIndianRupee as Receipt } from "lucide-react";
 import { z } from "zod";
 import { DetailList, EmptyState, PageHeader, PageShell, Panel } from "@/components/app/page";
 import { DataTable } from "@/components/app/data-table";

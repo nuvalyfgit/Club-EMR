@@ -24,7 +24,7 @@ export const metadata = { title: "Audit trail" };
 /** Across several clubs the page is cut after merging: deeper pages need narrower dates. */
 const MAX_CLUB_OFFSET = 2000;
 
-const labelClass = "block text-xs font-semibold uppercase tracking-wider text-zinc-500";
+const labelClass = "block text-xs font-medium text-zinc-500";
 const fieldClass = cn(inputClass, "mt-1.5 h-10 normal-case tracking-normal");
 
 export default async function AdminAuditPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
@@ -95,7 +95,6 @@ export default async function AdminAuditPage({ searchParams }: { searchParams: P
     <PageShell>
       <PageHeader
         icon={ScrollText}
-        eyebrow={ctx.orgName}
         title="Audit trail"
         description="Append-only: nobody can edit or delete it. Nutrition measurements are never shown here."
         actions={

@@ -11,8 +11,8 @@ import { AppError } from "@/lib/errors";
 import { clinicAction } from "@/lib/auth/actions";
 import { fail, ok, type ActionResult } from "@/lib/action-result";
 import { STAFF_PASSWORD_MIN } from "@/lib/auth/passwords";
-import { passwordChangeSchema } from "@/lib/validation";
-import { changeOwnPassword } from "./account.service";
+import { emailField, nameField, optionalPhone, passwordChangeSchema } from "@/lib/validation";
+import { changeOwnPassword, checkOwnPassword, updateOwnStaffProfile } from "./account.service";
 import { beginMfaSetup, finishMfaSetup, newMfaRecoveryCodes, turnOffMfa } from "./mfa.service";
 import { clinicMfaRequired } from "./mfa";
 import { confirmStaffEmailCode, sendStaffEmailCode } from "./email-verification.service";
@@ -122,6 +122,49 @@ export async function clinicSignOutAction() {
   await clinicSignOut({ redirect: false });
   redirect("/login");
 }
+
+// --- Editing your own profile (after confirming the password) ----------------
+
+const currentPassword = z.string({ message: "Enter your password" }).min(1, "Enter your password").max(200);
+
+/** Counted outside the transaction: a wrong password rolls that back. */
+async function passwordTries(userId: string) {
+  const { allowed } = await withAppConnection((conn) => rateLimit(conn, `password-confirm:clinic:${userId}`, { limit: 5, windowMs: 15 * 60_000 }));
+  if (!allowed) throw new AppError("Too many attempts. Wait 15 minutes and try again.");
+}
+
+export const confirmOwnPasswordAction = clinicAction(
+  { name: "account.confirmPassword", permission: null, schema: z.object({ currentPassword }) },
+  async ({ session, db, audit }, input) => {
+    await passwordTries(session.userId);
+    try {
+      await db((tx) => checkOwnPassword(tx, session.userId, input.currentPassword));
+    } catch (error) {
+      await db((tx) => audit(tx, { action: "PASSWORD_CONFIRM_FAILED", targetType: "user", targetId: session.userId, outcome: "denied", severity: "warning" }));
+      throw error;
+    }
+    return { confirmed: true };
+  },
+);
+
+export const updateOwnProfileAction = clinicAction(
+  {
+    name: "account.updateProfile",
+    permission: null,
+    schema: z.object({ currentPassword, firstName: nameField, lastName: nameField, phone: optionalPhone, email: emailField }),
+  },
+  async ({ session, db, audit }, input) => {
+    await passwordTries(session.userId);
+    const result = await db(async (tx) => {
+      const r = await updateOwnStaffProfile(tx, { userId: session.userId, currentPassword: input.currentPassword, firstName: input.firstName, lastName: input.lastName, phone: input.phone ?? null, email: input.email });
+      if (r.changed.length) await audit(tx, { action: "PROFILE_UPDATED", targetType: "user", targetId: session.userId, details: { changed: r.changed } });
+      return r;
+    });
+    // A new email ends the other sessions; this one continues.
+    if (result.emailChanged) await updateClinicSession({ sv: result.sessionVersion, proof: sessionProof(process.env.AUTH_SECRET, session.userId, result.sessionVersion) });
+    return { changed: result.changed, emailChanged: result.emailChanged };
+  },
+);
 
 export const changeOwnPasswordAction = clinicAction(
   {

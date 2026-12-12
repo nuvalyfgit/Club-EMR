@@ -11,6 +11,12 @@ const TONES = {
 
 export type BadgeTone = keyof typeof TONES;
 
+// Badges read as words, not shouting: sentence case (a lowercase label such as
+// "ends in 2 days" gets its first letter raised), no letter-spacing.
+function sentence(children: React.ReactNode): React.ReactNode {
+  return typeof children === "string" && children ? children.charAt(0).toUpperCase() + children.slice(1) : children;
+}
+
 export function StatusBadge({
   tone = "neutral",
   children,
@@ -23,12 +29,12 @@ export function StatusBadge({
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wider",
+        "inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-xs font-medium",
         TONES[tone],
         className,
       )}
     >
-      {children}
+      {sentence(children)}
     </span>
   );
 }

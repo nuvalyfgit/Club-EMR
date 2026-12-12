@@ -8,8 +8,9 @@ import Link from "next/link";
 import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { ArrowLeft, CheckCircle2, Clock, FileText, LogIn, LogOut, MessageCircle, RefreshCw, UserPlus, Users } from "lucide-react";
+import { ArrowLeft, CheckCircle2, ChevronDown, Clock, FileText, LogIn, LogOut, MessageCircle, RefreshCw, UserPlus, Users } from "lucide-react";
 import { ActionForm, CheckboxCard, Field, SelectInput, SubmitButton, TextArea, TextInput } from "@/components/app/form";
+import { HEARD_FROM, HEARD_FROM_LABELS } from "@/features/members/heard-from";
 import { buttonClass } from "@/components/app/buttons";
 import { fmt, LANGS, type Lang, type MemberText } from "@/lib/i18n/member";
 import { cn } from "@/lib/utils";
@@ -36,7 +37,7 @@ import {
 const smallLink = "inline-flex min-h-11 items-center justify-center gap-1 px-2 text-sm text-zinc-500 underline-offset-4 hover:underline";
 
 export function Card({ children, className }: { children: React.ReactNode; className?: string }) {
-  return <div className={cn("rounded-3xl border border-white/60 bg-white/95 p-5 shadow-xl backdrop-blur-xl sm:p-8 dark:border-zinc-800 dark:bg-zinc-900/95", className)}>{children}</div>;
+  return <div className={cn("rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm sm:p-8 dark:border-zinc-800 dark:bg-zinc-900", className)}>{children}</div>;
 }
 
 function useRun() {
@@ -54,7 +55,7 @@ function useRun() {
 export function LanguageToggle({ qrToken, lang, label }: { qrToken?: string; lang: Lang; label: string }) {
   const { pending, run } = useRun();
   return (
-    <div role="group" aria-label={label} className="flex rounded-2xl border border-zinc-200/80 bg-white/70 p-0.5 backdrop-blur dark:border-zinc-800 dark:bg-zinc-900/70">
+    <div role="group" aria-label={label} className="flex rounded-2xl border border-zinc-200 bg-white p-0.5 dark:border-zinc-800 dark:bg-zinc-900">
       {LANGS.map((l) => (
         <button
           key={l.value}
@@ -108,6 +109,7 @@ function VisitMessage({ result, t }: { result: VisitResult; t: MemberText }) {
   return (
     <div className="mt-4 space-y-2" role="status" aria-live="polite">
       <p className="rounded-2xl bg-(--accent-soft) px-4 py-3 text-sm font-medium text-(--accent-text)">{result.message}</p>
+      {result.note && <p className="rounded-2xl border border-(--accent-soft-border) px-4 py-3 text-sm text-zinc-700 dark:text-zinc-300">{result.note}</p>}
       {result.warning && <p className="rounded-2xl bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">{result.warning}</p>}
       {result.summary && (
         <div className="rounded-2xl border border-zinc-200 px-4 py-3 text-sm dark:border-zinc-800">
@@ -134,13 +136,37 @@ function VisitMessage({ result, t }: { result: VisitResult; t: MemberText }) {
   );
 }
 
-function NoticeAgreement({ text, name, label, description }: { text: string; name: string; label: string; description?: string }) {
+/**
+ * The consent tick, with the notice itself one tap away ("Read the notice")
+ * rather than a grey block of text in the middle of the form.
+ */
+/**
+ * An optional part of a form, folded until the person opens it, so the form
+ * looks as short as what is actually required. Its fields still submit when
+ * closed. Opened once, it stays open.
+ */
+function Optional({ title, open, children }: { title: string; open: boolean; children: React.ReactNode }) {
   return (
-    <div className="space-y-2">
-      <div className="max-h-64 overflow-y-auto whitespace-pre-wrap rounded-xl bg-zinc-50 px-4 py-3 text-sm leading-relaxed text-zinc-700 dark:bg-zinc-800/60 dark:text-zinc-300">{text}</div>
+    <details className="group rounded-2xl border border-zinc-200 px-4 dark:border-zinc-800" open={open || undefined}>
+      <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 text-sm font-semibold text-zinc-900 dark:text-white [&::-webkit-details-marker]:hidden">
+        {title}
+        <ChevronDown className="h-4 w-4 text-zinc-400 transition-transform group-open:rotate-180" aria-hidden />
+      </summary>
+      <div className="space-y-3 pb-4">{children}</div>
+    </details>
+  );
+}
+
+function NoticeAgreement({ text, name, label, description, readLabel }: { text: string; name: string; label: string; description?: string; readLabel: string }) {
+  return (
+    <div className="space-y-1">
       <Field label="" name={name}>
         <CheckboxCard name={name} value="on" label={label} description={description} />
       </Field>
+      <details className="group">
+        <summary className={cn(smallLink, "-ml-2 cursor-pointer list-none text-(--accent-text) [&::-webkit-details-marker]:hidden")}>{readLabel}</summary>
+        <div className="mt-1 max-h-64 overflow-y-auto whitespace-pre-wrap rounded-xl bg-zinc-50 px-4 py-3 text-sm leading-relaxed text-zinc-700 dark:bg-zinc-800/60 dark:text-zinc-300">{text}</div>
+      </details>
     </div>
   );
 }
@@ -270,7 +296,7 @@ export function IdentifyView({ join, onCancel }: { join: JoinProps; onCancel?: (
           {step.reconsent && (
             <>
               <p className="text-sm font-medium text-zinc-800 dark:text-zinc-200">{t.readNotice}</p>
-              <NoticeAgreement text={step.reconsent.text} name="reconsent" label={t.agreeNotice} />
+              <NoticeAgreement text={step.reconsent.text} name="reconsent" label={t.agreeNotice} readLabel={t.showNotice} />
             </>
           )}
           <SubmitButton size="lg" className="w-full" pendingLabel={t.checkingIn}>
@@ -326,6 +352,7 @@ export type RegistrationInitial = {
   email: string | null;
   dateOfBirth: string | null;
   referredBy: string | null;
+  heardFrom: string | null;
   emergencyName: string | null;
   emergencyMobile: string | null;
   guardianName: string | null;
@@ -339,6 +366,7 @@ export function RegisterForm({ join, mobile, initial, correction = false, onDone
   const wrapper = useRef<HTMLDivElement>(null);
   const [age, setAge] = useState<string>(initial?.age !== null && initial?.age !== undefined ? String(initial.age) : "");
   const [dob, setDob] = useState<string>(initial?.dateOfBirth ?? "");
+  const [heardFrom, setHeardFrom] = useState<string>(initial?.heardFrom ?? (initial?.referredBy ? "friend" : ""));
   const typedAge = age.trim() !== "" && Number.isFinite(Number(age)) ? Number(age) : dob ? ageFromDob(dob, today) : null;
   const minor = rules.ageMin < 18 && typedAge !== null && typedAge < 18;
   const sexOptions = [
@@ -407,8 +435,7 @@ export function RegisterForm({ join, mobile, initial, correction = false, onDone
         )}
 
         {rules.askEmergency && (
-          <fieldset className="space-y-4">
-            <legend className="text-sm font-semibold text-zinc-900 dark:text-white">{t.emergencyTitle}</legend>
+          <Optional title={t.emergencyTitle} open={Boolean(initial?.emergencyName || initial?.emergencyMobile)}>
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label={t.emergencyName} name="emergencyName">
                 <TextInput name="emergencyName" maxLength={100} defaultValue={initial?.emergencyName ?? ""} />
@@ -417,12 +444,11 @@ export function RegisterForm({ join, mobile, initial, correction = false, onDone
                 <TextInput name="emergencyMobile" type="tel" inputMode="tel" defaultValue={initial?.emergencyMobile ?? ""} />
               </Field>
             </div>
-          </fieldset>
+          </Optional>
         )}
 
         {rules.askHealth && (
-          <fieldset className="space-y-3">
-            <legend className="text-sm font-semibold text-zinc-900 dark:text-white">{t.healthTitle}</legend>
+          <Optional title={t.healthTitle} open={Boolean(initial?.health.length || initial?.healthNote)}>
             <p className="text-xs text-zinc-500">{t.healthHint}</p>
             <div className="grid gap-2 sm:grid-cols-2">
               {HEALTH_FLAGS.map((f) => (
@@ -432,13 +458,27 @@ export function RegisterForm({ join, mobile, initial, correction = false, onDone
             <Field label={t.healthNote} name="healthNote">
               <TextArea name="healthNote" maxLength={300} defaultValue={initial?.healthNote ?? ""} className="min-h-16" />
             </Field>
-          </fieldset>
+          </Optional>
         )}
 
         {rules.askReferredBy && (
-          <Field label={t.referredBy} name="referredBy" hint={t.referredHint}>
-            <TextInput name="referredBy" maxLength={200} defaultValue={initial?.referredBy ?? ""} />
-          </Field>
+          <div className="space-y-4">
+            <Field label={t.heardFrom} name="heardFrom" required>
+              <SelectInput
+                name="heardFrom"
+                value={heardFrom}
+                onChange={(e) => setHeardFrom(e.target.value)}
+                options={HEARD_FROM.map((k) => ({ value: k, label: HEARD_FROM_LABELS[k][lang] }))}
+                placeholder={t.choose}
+                required
+              />
+            </Field>
+            {heardFrom === "friend" && (
+              <Field label={t.referredBy} name="referredBy" hint={t.referredHint}>
+                <TextInput name="referredBy" maxLength={200} defaultValue={initial?.referredBy ?? ""} />
+              </Field>
+            )}
+          </div>
         )}
 
         {!correction && (
@@ -450,7 +490,7 @@ export function RegisterForm({ join, mobile, initial, correction = false, onDone
             )}
             <div>
               <h3 className="mb-2 text-sm font-semibold text-zinc-900 dark:text-white">{t.noticeTitle}</h3>
-              <NoticeAgreement text={notice.text} name="consent" label={t.consentLabel} description={t.consentDesc} />
+              <NoticeAgreement text={notice.text} name="consent" label={t.consentLabel} description={t.consentDesc} readLabel={t.showNotice} />
               <Link href={`/m/${qrToken}/privacy`} target="_blank" className={cn(smallLink, "-ml-2")}>
                 {t.privacyLink}
               </Link>
@@ -510,19 +550,19 @@ export function StatusView({ status, join, clubName }: { status: StatusData; joi
       {status.welcome && (
         <Card className="text-center">
           <h2 className="text-xl font-semibold text-zinc-900 dark:text-white">{fmt(t.welcomeNew, { club: clubName })}</h2>
-          <p className="mt-3 text-xs font-semibold uppercase tracking-wider text-zinc-500">{t.yourMemberId}</p>
+          <p className="mt-3 text-xs font-medium text-zinc-500">{t.yourMemberId}</p>
           <p className="mt-1 font-mono text-3xl font-bold tracking-wider text-zinc-900 dark:text-white">{status.memberCode}</p>
           <p className="mt-3 text-sm text-zinc-600 dark:text-zinc-400">{t.welcomeText2}</p>
         </Card>
       )}
 
       <Card>
-        <p className="text-sm text-zinc-500">{t.hello}</p>
+        <p className={status.birthday ? "text-sm font-medium text-(--accent-text)" : "text-sm text-zinc-500"}>{status.birthday ? t.happyBirthday : t.hello}</p>
         <h2 className="text-2xl font-semibold text-zinc-900 dark:text-white">{status.firstName}</h2>
         <p className="font-mono text-xs text-zinc-500">{status.memberCode}</p>
 
-        <div className={cn("mt-5 flex items-center gap-3 rounded-2xl px-4 py-3", status.inside ? "bg-emerald-50 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300" : "bg-zinc-50 text-zinc-700 dark:bg-zinc-800/60 dark:text-zinc-300")}>
-          {status.inside ? <CheckCircle2 className="h-5 w-5" aria-hidden /> : <Clock className="h-5 w-5" aria-hidden />}
+        <div className={cn("mt-5 flex items-center gap-3 rounded-2xl px-4 py-3", status.inside || status.doneToday ? "bg-emerald-50 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300" : "bg-zinc-50 text-zinc-700 dark:bg-zinc-800/60 dark:text-zinc-300")}>
+          {status.inside || status.doneToday ? <CheckCircle2 className="h-5 w-5" aria-hidden /> : <Clock className="h-5 w-5" aria-hidden />}
           <span className="text-sm font-medium">{status.insideText}</span>
         </div>
         {status.staleText && <p className="mt-3 rounded-2xl bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">{status.staleText}</p>}
@@ -548,9 +588,9 @@ export function StatusView({ status, join, clubName }: { status: StatusData; joi
               </Field>
             )}
             {!status.inside && status.reconsentText && (
-              <div className="space-y-2">
-                <p className="text-sm font-medium text-zinc-800 dark:text-zinc-200">{t.readNotice}</p>
-                <NoticeAgreement text={status.reconsentText} name="reconsent" label={t.agreeNotice} />
+              <div className="space-y-1">
+                <p className="text-sm text-zinc-600 dark:text-zinc-400">{t.readNotice}</p>
+                <NoticeAgreement text={status.reconsentText} name="reconsent" label={t.agreeNotice} readLabel={t.showNotice} />
               </div>
             )}
             <SubmitButton size="lg" className="w-full" pendingLabel={status.inside ? t.checkingOut : t.checkingIn}>
@@ -565,6 +605,11 @@ export function StatusView({ status, join, clubName }: { status: StatusData; joi
               )}
             </SubmitButton>
           </ActionForm>
+        ) : status.doneToday ? (
+          // One visit a day: nothing to press until tomorrow.
+          <p className="mt-4 text-center text-sm text-zinc-600 dark:text-zinc-400" role="status">
+            {status.cantReason}
+          </p>
         ) : (
           <div className="mt-6 space-y-2">
             <button type="button" disabled className={buttonClass("primary", "lg", "w-full")}>
@@ -576,7 +621,7 @@ export function StatusView({ status, join, clubName }: { status: StatusData; joi
       </Card>
 
       <Card>
-        <h3 className="text-sm font-semibold uppercase tracking-wider text-zinc-500">{t.yourPackage}</h3>
+        <h3 className="text-sm font-semibold text-zinc-800 dark:text-zinc-200">{t.yourPackage}</h3>
         {status.pkg.name && (
           <div className="mt-3 flex items-end justify-between gap-4">
             <div>
@@ -637,7 +682,7 @@ export function StatusView({ status, join, clubName }: { status: StatusData; joi
 
       {status.dues && (
         <Card>
-          <h3 className="text-sm font-semibold uppercase tracking-wider text-zinc-500">{t.duesTitle}</h3>
+          <h3 className="text-sm font-semibold text-zinc-800 dark:text-zinc-200">{t.duesTitle}</h3>
           <p className="mt-3 text-lg font-semibold text-zinc-900 dark:text-white">{status.dues.total}</p>
           {status.dues.overdue && <p className="text-sm text-red-700 dark:text-red-400">{status.dues.overdue}</p>}
           {status.dues.upi && (
@@ -656,7 +701,7 @@ export function StatusView({ status, join, clubName }: { status: StatusData; joi
 
       <Card>
         <div className="flex items-center justify-between">
-          <h3 className="text-sm font-semibold uppercase tracking-wider text-zinc-500">{t.myVisits}</h3>
+          <h3 className="text-sm font-semibold text-zinc-800 dark:text-zinc-200">{t.myVisits}</h3>
           <Link href={`/m/${qrToken}/history`} className={smallLink}>
             {t.seeAll}
           </Link>
@@ -681,7 +726,7 @@ export function StatusView({ status, join, clubName }: { status: StatusData; joi
           </ul>
         )}
 
-        <h3 className="mt-6 text-sm font-semibold uppercase tracking-wider text-zinc-500">{t.myReports}</h3>
+        <h3 className="mt-6 text-sm font-semibold text-zinc-800 dark:text-zinc-200">{t.myReports}</h3>
         {status.reports.length === 0 ? (
           <p className="mt-2 text-sm text-zinc-500">{t.noReports}</p>
         ) : (

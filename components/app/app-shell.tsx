@@ -4,9 +4,17 @@
 // drawer on mobile) and a top bar. Panels differ only by `accent`.
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useState } from "react";
-import { ChevronLeft, ChevronRight, LogOut, Menu } from "lucide-react";
+import { useState, useTransition } from "react";
+import { ChevronDown, ChevronLeft, ChevronRight, KeyRound, Loader2, LogOut, Menu } from "lucide-react";
 import { BrandMark } from "./brand";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Sheet, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { cn } from "@/lib/utils";
@@ -30,9 +38,12 @@ type Props = {
   panelLabel: string;
   title: string;
   nav: NavItem[];
-  user: { name: string; subtitle?: string };
+  /** subtitle: the person's role ("Club Manager"); email goes in the account menu. */
+  user: { name: string; subtitle?: string; email?: string; accountHref?: string };
   signOut: () => Promise<void>;
   headerSlot?: React.ReactNode;
+  /** Small icon buttons beside the theme switch (e.g. the new-request bell). */
+  headerActions?: React.ReactNode;
   children: React.ReactNode;
 };
 
@@ -73,7 +84,7 @@ function NavLinks({
       {groupBySection(nav).map((group, index) => (
         <div key={group.section ?? `group-${index}`} className="space-y-1">
           {group.section && !collapsed && (
-            <p className="px-4 pb-1 text-[11px] font-semibold uppercase tracking-widest text-zinc-400">{group.section}</p>
+            <p className="px-4 pb-1 text-xs font-medium text-zinc-400">{group.section}</p>
           )}
           {group.items.map((item) => {
             const Icon = ICONS[item.icon];
@@ -127,25 +138,61 @@ function Brand({ panelLabel, title, collapsed = false }: { panelLabel: string; t
   );
 }
 
-function SignOutButton({ signOut, collapsed = false }: { signOut: () => Promise<void>; collapsed?: boolean }) {
+/**
+ * The person in the top bar: initial, name and role; the menu holds their
+ * email, My account and Sign out. Signing out is an everyday action, so it is
+ * neutral, not red, and lives here rather than at the foot of the sidebar.
+ */
+function AccountMenu({ user, signOut }: { user: Props["user"]; signOut: () => Promise<void> }) {
+  const [leaving, start] = useTransition();
   return (
-    <form action={signOut}>
-      <button
-        type="submit"
-        className={cn(
-          "flex w-full items-center gap-3 rounded-xl px-4 py-2.5 text-sm font-medium text-red-600 transition-colors hover:bg-red-50 dark:hover:bg-red-950/40",
-          collapsed && "justify-center px-0",
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          className="flex items-center gap-2.5 rounded-xl py-1 pl-1 pr-2 text-left hover:bg-zinc-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--accent-solid) dark:hover:bg-zinc-900"
+          aria-label={`Account: ${user.name}`}
+        >
+          <span className="flex h-8 w-8 items-center justify-center rounded-full bg-(--accent-solid) text-sm font-semibold text-white">
+            {user.name.trim().charAt(0).toUpperCase() || "?"}
+          </span>
+          <span className="hidden min-w-0 sm:block">
+            <span className="block max-w-44 truncate text-sm font-medium text-zinc-900 dark:text-zinc-100">{user.name}</span>
+            {user.subtitle && <span className="block max-w-44 truncate text-xs text-zinc-500">{user.subtitle}</span>}
+          </span>
+          <ChevronDown className="hidden h-4 w-4 text-zinc-400 sm:block" aria-hidden />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-64 rounded-xl p-1.5">
+        <DropdownMenuLabel className="px-3 py-2 font-normal">
+          <span className="block truncate text-sm font-medium text-zinc-900 dark:text-zinc-100">{user.name}</span>
+          {user.email && <span className="block truncate text-xs text-zinc-500">{user.email}</span>}
+          {user.subtitle && !user.email && <span className="block truncate text-xs text-zinc-500">{user.subtitle}</span>}
+        </DropdownMenuLabel>
+        <DropdownMenuSeparator />
+        {user.accountHref && (
+          <DropdownMenuItem asChild className="rounded-lg px-3 py-2">
+            <Link href={user.accountHref}>
+              <KeyRound className="h-4 w-4" aria-hidden /> My account
+            </Link>
+          </DropdownMenuItem>
         )}
-        title={collapsed ? "Sign out" : undefined}
-      >
-        <LogOut className="h-[18px] w-[18px]" aria-hidden />
-        {!collapsed && "Sign out"}
-      </button>
-    </form>
+        <DropdownMenuItem
+          className="rounded-lg px-3 py-2"
+          disabled={leaving}
+          onSelect={(e) => {
+            e.preventDefault();
+            start(() => signOut());
+          }}
+        >
+          {leaving ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <LogOut className="h-4 w-4" aria-hidden />} Sign out
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
-export function AppShell({ accent, panelLabel, title, nav, user, signOut, headerSlot, children }: Props) {
+export function AppShell({ accent, panelLabel, title, nav, user, signOut, headerSlot, headerActions, children }: Props) {
   const pathname = usePathname();
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -165,7 +212,7 @@ export function AppShell({ accent, panelLabel, title, nav, user, signOut, header
         <nav className="flex-1 overflow-y-auto p-3" aria-label="Main">
           <NavLinks nav={nav} pathname={pathname} collapsed={collapsed} />
         </nav>
-        <div className="space-y-1 border-t border-zinc-100 p-3 dark:border-zinc-800">
+        <div className="border-t border-zinc-100 p-3 dark:border-zinc-800">
           <button
             type="button"
             onClick={() => setCollapsed((c) => !c)}
@@ -178,13 +225,12 @@ export function AppShell({ accent, panelLabel, title, nav, user, signOut, header
             {collapsed ? <ChevronRight className="h-[18px] w-[18px]" /> : <ChevronLeft className="h-[18px] w-[18px]" />}
             {!collapsed && "Collapse"}
           </button>
-          <SignOutButton signOut={signOut} collapsed={collapsed} />
         </div>
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         {/* Top bar */}
-        <header className="flex h-16 flex-shrink-0 items-center gap-3 border-b border-zinc-200 bg-white/90 px-4 backdrop-blur-xl md:px-6 dark:border-zinc-800 dark:bg-zinc-950/90">
+        <header className="flex h-14 flex-shrink-0 items-center gap-3 border-b border-zinc-200 bg-white px-3 md:px-6 dark:border-zinc-800 dark:bg-zinc-950">
           <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
             <SheetTrigger asChild>
               <button
@@ -204,23 +250,15 @@ export function AppShell({ accent, panelLabel, title, nav, user, signOut, header
               <nav className="p-3" aria-label="Main">
                 <NavLinks nav={nav} pathname={pathname} onNavigate={() => setMobileOpen(false)} />
               </nav>
-              <div className="border-t border-zinc-100 p-3 dark:border-zinc-800">
-                <SignOutButton signOut={signOut} />
-              </div>
             </SheetContent>
           </Sheet>
 
           <div className="min-w-0 flex-1">{headerSlot}</div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            {headerActions}
             <ThemeToggle />
-            <div className="hidden text-right sm:block">
-              <p className="max-w-48 truncate text-sm font-medium text-zinc-900 dark:text-zinc-100">{user.name}</p>
-              {user.subtitle && <p className="max-w-48 truncate text-xs text-zinc-500">{user.subtitle}</p>}
-            </div>
-            <div className="accent-gradient flex h-9 w-9 items-center justify-center rounded-full text-sm font-semibold text-white">
-              {user.name.trim().charAt(0).toUpperCase() || "?"}
-            </div>
+            <AccountMenu user={user} signOut={signOut} />
           </div>
         </header>
 

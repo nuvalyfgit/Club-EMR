@@ -34,17 +34,22 @@ export function formatTime(value: Date | string | null | undefined, timeZone: st
   return new Date(value).toLocaleTimeString(DEFAULT_LOCALE, { hour: "numeric", minute: "2-digit", timeZone });
 }
 
-/** "5 min ago", "3 days ago". Server-rendered, so relative to request time. */
+/**
+ * "just now", "5 min ago", "3 hours ago", "yesterday", "4 days ago", as a
+ * person says it. Lowercase, so it reads well inside a sentence ("Asked to
+ * renew yesterday"). Server-rendered, so relative to request time.
+ */
 export function formatRelative(value: Date | string | null | undefined, now: Date = new Date()): string {
   if (!value) return "Never";
   const seconds = Math.round((now.getTime() - new Date(value).getTime()) / 1000);
-  if (seconds < 60) return "Just now";
+  if (seconds < 60) return "just now";
   const minutes = Math.round(seconds / 60);
   if (minutes < 60) return `${minutes} min ago`;
   const hours = Math.round(minutes / 60);
-  if (hours < 24) return `${hours} h ago`;
-  const days = Math.round(hours / 24);
-  if (days < 30) return `${days} day${days === 1 ? "" : "s"} ago`;
+  if (hours < 18) return `${hours} hour${hours === 1 ? "" : "s"} ago`;
+  if (hours < 42) return "yesterday";
+  const days = Math.max(2, Math.round(hours / 24));
+  if (days < 30) return `${days} days ago`;
   const months = Math.round(days / 30);
   return `${months} month${months === 1 ? "" : "s"} ago`;
 }

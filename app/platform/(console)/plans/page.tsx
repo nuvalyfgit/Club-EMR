@@ -29,7 +29,7 @@ export default async function PlansPage() {
       <PageHeader
         icon={Layers}
         title="Plans"
-        description="Which optional modules each plan includes, its limits and its price. Every organisation needs a plan: one without a plan has every optional module off and no limits."
+        description="What each plan includes, its limits and its price."
         actions={canEdit ? <CreatePlanDialog modules={moduleOptions} /> : undefined}
       />
 
@@ -106,7 +106,7 @@ export default async function PlansPage() {
                   );
                 })}
               </ul>
-              <p className="mt-5 mb-2 text-xs font-semibold tracking-wide text-zinc-500 uppercase">Staff accounts per club</p>
+              <p className="mt-5 mb-2 text-xs font-medium text-zinc-500">Staff accounts per club</p>
               <ul className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-sm">
                 {SEAT_ROLE_KEYS.map((key) => (
                   <li key={key} className="flex items-center justify-between">

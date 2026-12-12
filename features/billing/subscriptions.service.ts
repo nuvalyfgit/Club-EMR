@@ -224,6 +224,24 @@ export async function activateSubscription(tx: Tx, subscriptionId: string, rules
 }
 
 /**
+ * A sold package starts at once; what is paid is tracked on its invoice,
+ * apart from the package. Packages still waiting for payment from before
+ * (the old "activate on payment" setting) are activated here: at the member's
+ * next check-in, payment or profile view, and by the club's background job.
+ * Voiding an invoice cancels its package, so none of these has a void invoice.
+ */
+export async function activatePending(tx: Tx, input: { memberId?: string; rules: RuleValues; today: string; actor: string | null; limit?: number }): Promise<number> {
+  const rows = await tx
+    .select({ id: subscriptions.id })
+    .from(subscriptions)
+    .where(and(eq(subscriptions.status, "pending_payment"), input.memberId ? eq(subscriptions.memberId, input.memberId) : undefined))
+    .orderBy(asc(subscriptions.createdAt))
+    .limit(input.limit ?? 200);
+  for (const row of rows) await activateSubscription(tx, row.id, input.rules, input.today, input.actor);
+  return rows.length;
+}
+
+/**
  * The member's package that ended (expired, with visits left) at most
  * `graceDays` days before `startsOn`, and has not already handed visits on.
  */

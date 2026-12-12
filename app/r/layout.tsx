@@ -4,7 +4,7 @@ import type { Viewport } from "next";
 // The phone's browser bar takes the page's colour instead of plain white.
 export const viewport: Viewport = {
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#f0fdfa" },
+    { media: "(prefers-color-scheme: light)", color: "#fafaf7" },
     { media: "(prefers-color-scheme: dark)", color: "#09090b" },
   ],
 };

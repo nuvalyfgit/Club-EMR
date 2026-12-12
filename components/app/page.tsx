@@ -20,42 +20,45 @@ export function PageShell({
   className?: string;
 }) {
   return (
-    <div className={cn("accent-page min-h-full p-6 lg:p-10", className)}>
-      <div className={cn("mx-auto space-y-8", WIDTHS[width])}>{children}</div>
+    <div className={cn("accent-page min-h-full p-4 sm:p-6 lg:px-10 lg:py-8", className)}>
+      <div className={cn("mx-auto space-y-6", WIDTHS[width])}>{children}</div>
     </div>
   );
 }
 
+/**
+ * The page title. Quiet on purpose: the work on the page is the point, so the
+ * title is small and the description is one short line at most. `icon` is
+ * kept for callers but not drawn (an icon tile on every page read as a
+ * template). `eyebrow` is for context the sidebar does not already show,
+ * such as a member ID or a link back to a list.
+ */
 export function PageHeader({
-  icon: Icon,
   title,
   description,
   actions,
   eyebrow,
+  leading,
 }: {
-  icon: LucideIcon;
+  /** Something before the title, such as a member's initials. */
+  leading?: React.ReactNode;
+  icon?: LucideIcon;
   title: string;
   description?: React.ReactNode;
   actions?: React.ReactNode;
   eyebrow?: React.ReactNode;
 }) {
   return (
-    <div className="flex flex-col justify-between gap-6 lg:flex-row lg:items-end">
-      <div className="flex items-start gap-5">
-        <div className="accent-gradient flex h-14 w-14 flex-shrink-0 items-center justify-center rounded-2xl shadow-lg">
-          <Icon className="h-7 w-7 text-white" aria-hidden />
-        </div>
+    <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+      <div className="flex min-w-0 items-center gap-4">
+        {leading}
         <div className="min-w-0">
-          {eyebrow && (
-            <div className="mb-1 text-xs font-semibold uppercase tracking-widest text-(--accent-text)">{eyebrow}</div>
-          )}
-          <h1 className="text-3xl font-semibold tracking-tight text-zinc-900 sm:text-4xl dark:text-white">{title}</h1>
-          {description && (
-            <p className="mt-2 max-w-2xl text-base text-zinc-600 sm:text-lg dark:text-zinc-400">{description}</p>
-          )}
+          {eyebrow && <div className="mb-1 text-sm text-zinc-500 dark:text-zinc-400">{eyebrow}</div>}
+          <h1 className="text-2xl font-semibold tracking-tight text-zinc-900 sm:text-[1.75rem] dark:text-white">{title}</h1>
+          {description && <div className="mt-1 max-w-2xl text-sm text-zinc-600 sm:text-[15px] dark:text-zinc-400">{description}</div>}
         </div>
       </div>
-      {actions && <div className="flex flex-shrink-0 flex-wrap items-center gap-3">{actions}</div>}
+      {actions && <div className="flex flex-shrink-0 flex-wrap items-center gap-2">{actions}</div>}
     </div>
   );
 }
@@ -82,48 +85,61 @@ export function Panel({
   return (
     <section
       className={cn(
-        "overflow-hidden rounded-3xl border border-zinc-200/70 bg-white/95 shadow-xl shadow-zinc-200/40 backdrop-blur-xl",
-        "dark:border-zinc-800 dark:bg-zinc-900/90 dark:shadow-none",
+        "overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-[0_1px_2px_rgb(0_0_0/0.04)]",
+        "dark:border-zinc-800 dark:bg-zinc-900",
         className,
       )}
     >
       {(title || actions) && (
-        <header className="flex flex-col gap-3 border-b border-zinc-100 px-6 py-5 sm:flex-row sm:items-center sm:justify-between lg:px-8 dark:border-zinc-800">
-          <div className="min-w-0">
-            {title && <h2 className="text-lg font-semibold text-zinc-900 dark:text-white">{title}</h2>}
-            {description && <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">{description}</p>}
+        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-100 px-5 py-4 lg:px-6 dark:border-zinc-800">
+          <div className="min-w-0 flex-1">
+            {title && <h2 className="text-base font-semibold text-zinc-900 dark:text-white">{title}</h2>}
+            {description && <p className="mt-0.5 text-sm text-zinc-500 dark:text-zinc-400">{description}</p>}
           </div>
-          {actions && <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto sm:flex-shrink-0">{actions}</div>}
+          {actions && <div className="flex min-w-0 flex-wrap items-center gap-2">{actions}</div>}
         </header>
       )}
-      <div className={cn(flush ? "py-2" : "p-6 lg:p-8", bodyClassName)}>{children}</div>
+      <div className={cn(flush ? "py-1" : "p-5 lg:p-6", bodyClassName)}>{children}</div>
     </section>
   );
 }
 
+/**
+ * A number with its label. `lead` marks the one number a page is about (at
+ * the desk: who is inside); it is larger and tinted, the others stay quiet,
+ * so the eye knows where to go. `icon` is kept for callers but not drawn.
+ */
 export function StatCard({
   label,
   value,
-  icon: Icon,
   hint,
+  lead = false,
 }: {
   label: string;
   value: React.ReactNode;
-  icon: LucideIcon;
+  icon?: LucideIcon;
   hint?: React.ReactNode;
+  lead?: boolean;
 }) {
   return (
-    <div className="relative overflow-hidden rounded-2xl border border-zinc-200 bg-white/70 p-6 shadow-sm backdrop-blur-xl dark:border-zinc-800 dark:bg-zinc-900/50">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <p className="text-sm font-medium text-zinc-500 dark:text-zinc-400">{label}</p>
-          <p className="mt-2 text-3xl font-bold tracking-tight text-zinc-900 dark:text-zinc-50">{value}</p>
-          {hint && <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">{hint}</p>}
-        </div>
-        <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-(--accent-soft-border) bg-(--accent-soft)">
-          <Icon className="h-5 w-5 text-(--accent-text)" aria-hidden />
-        </div>
-      </div>
+    <div
+      className={cn(
+        "min-w-0 rounded-2xl border p-3.5 sm:p-5",
+        lead
+          ? "border-(--accent-soft-border) bg-(--accent-soft)"
+          : "border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900",
+      )}
+    >
+      <p className={cn("text-[13px] leading-snug sm:text-sm", lead ? "font-medium text-(--accent-text)" : "text-zinc-500 dark:text-zinc-400")}>{label}</p>
+      <p
+        className={cn(
+          "mt-1 font-semibold tabular-nums tracking-tight text-zinc-900 dark:text-zinc-50",
+          lead ? "text-3xl sm:text-4xl" : "text-2xl sm:text-[1.75rem]",
+        )}
+      >
+        {value}
+      </p>
+      {hint && <div className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">{hint}</div>}
     </div>
   );
 }
@@ -140,13 +156,11 @@ export function EmptyState({
   action?: React.ReactNode;
 }) {
   return (
-    <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-zinc-200 px-6 py-14 text-center dark:border-zinc-800">
-      <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-zinc-100 dark:bg-zinc-800">
-        <Icon className="h-6 w-6 text-zinc-400" aria-hidden />
-      </div>
-      <p className="text-lg font-medium text-zinc-800 dark:text-zinc-200">{title}</p>
-      {description && <p className="mt-1 max-w-md text-sm text-zinc-500">{description}</p>}
-      {action && <div className="mt-5">{action}</div>}
+    <div className="flex flex-col items-center justify-center px-6 py-10 text-center">
+      <Icon className="mb-3 h-7 w-7 text-zinc-300 dark:text-zinc-600" strokeWidth={1.5} aria-hidden />
+      <p className="text-base font-medium text-zinc-800 dark:text-zinc-200">{title}</p>
+      {description && <p className="mt-1 max-w-sm text-sm text-zinc-500">{description}</p>}
+      {action && <div className="mt-4">{action}</div>}
     </div>
   );
 }
@@ -157,7 +171,7 @@ export function DetailList({ items }: { items: { label: string; value: React.Rea
     <dl className="grid gap-x-8 gap-y-5 sm:grid-cols-2">
       {items.map((item) => (
         <div key={item.label}>
-          <dt className="text-xs font-medium uppercase tracking-wider text-zinc-500">{item.label}</dt>
+          <dt className="text-xs font-medium text-zinc-500">{item.label}</dt>
           <dd className="mt-1 text-sm text-zinc-900 dark:text-zinc-100">{item.value ?? "—"}</dd>
         </div>
       ))}

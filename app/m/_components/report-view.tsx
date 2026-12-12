@@ -8,7 +8,7 @@ import { fmt, type MemberText } from "@/lib/i18n/member";
 import { formatDate } from "@/lib/format";
 import type { buildReport } from "@/features/nutrition/report-data";
 
-export const reportCard = "rounded-3xl border border-white/60 bg-white/95 p-5 shadow-xl sm:p-8 dark:border-zinc-800 dark:bg-zinc-900/95";
+export const reportCard = "rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm sm:p-8 dark:border-zinc-800 dark:bg-zinc-900";
 
 type Report = NonNullable<ReturnType<typeof buildReport>>;
 

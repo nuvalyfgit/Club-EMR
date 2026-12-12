@@ -10,11 +10,12 @@ import type { RuleValues } from "@/lib/club-rules/registry";
 import { AppError } from "@/lib/errors";
 import { notifyLive } from "@/lib/live";
 import { fromMinor, toMinor } from "@/lib/money";
-import { nextCounter } from "@/features/clubs/club.service";
+import { getClub, nextCounter } from "@/features/clubs/club.service";
+import { coverTodaysUnbilledVisits } from "@/features/attendance/attendance.service";
 import { formatDate } from "@/lib/format";
 import { addDaysToDateString } from "@/lib/time";
 import { activateSubscription, cancelSubscription, lockSubscription, settleExpired, type PlanSnapshot } from "./subscriptions.service";
-import { balanceDue, discountPercent, financialYear, formatInvoiceNumber, invoiceTotals, planPackageStart, proRataRefund, shouldActivate, type StartRefusal } from "./billing-rules";
+import { balanceDue, discountPercent, financialYear, formatInvoiceNumber, invoiceTotals, planPackageStart, proRataRefund, type StartRefusal } from "./billing-rules";
 
 export type Invoice = typeof invoices.$inferSelect;
 export type Actor = { type: "staff" | "admin"; id: string };
@@ -85,10 +86,11 @@ function startRefusalMessage(r: StartRefusal): string {
 export async function sellPackage(
   tx: Tx,
   input: {
-    club: { id: string; code: string };
+    /** The club's time zone finds today's visit to cover; read from the club when not given. */
+    club: { id: string; code: string; timezone?: string };
     memberId: string;
     planId: string;
-    /** YYYY-MM-DD. Omitted: the club's renewal rule decides when it activates. */
+    /** YYYY-MM-DD. Omitted: the club's renewal rule decides when it starts. */
     startsOn?: string;
     /** YYYY-MM-DD: when the balance should be paid, if not paid in full now. */
     dueOn?: string;
@@ -169,20 +171,18 @@ export async function sellPackage(
     .returning();
   await tx.update(subscriptions).set({ invoiceId: invoice.id }).where(eq(subscriptions.id, sub.id));
 
-  let activated = false;
+  // The package starts when it is sold, whatever is paid: payment is tracked
+  // on the invoice (paid, part paid, unpaid) and the rest stays as a due.
+  await activateSubscription(tx, sub.id, input.rules, input.today, input.actor.id);
   let amountPaid = "0.00";
   if (input.payment && toMinor(input.payment.amount) > 0) {
-    const result = await recordPayment(tx, { invoiceId: invoice.id, payment: input.payment, actor: input.actor, rules: input.rules, today: input.today });
-    activated = result.activated;
-    amountPaid = result.amountPaid;
+    amountPaid = (await recordPayment(tx, { invoiceId: invoice.id, payment: input.payment, actor: input.actor, rules: input.rules, today: input.today })).amountPaid;
   }
-  // "When sold" (and a free package) starts now, whatever was paid; the rest stays as a due.
-  if (!activated && shouldActivate({ total: totals.total, amountPaid, rule: input.rules["billing.activation"], percent: input.rules["billing.activationPercent"] })) {
-    await activateSubscription(tx, sub.id, input.rules, input.today, input.actor.id);
-    activated = true;
-  }
+  // Today's visit waiting to be billed is covered by the package instead (never billed twice).
+  const timeZone = input.club.timezone ?? (await getClub(tx, input.club.id)).timezone;
+  const coveredVisits = await coverTodaysUnbilledVisits(tx, { memberId: member.id, today: input.today, timeZone, actor: input.actor.id });
   await notifyLive(tx, { c: input.club.id, k: "billing", m: member.id });
-  return { invoiceId: invoice.id, number, subscriptionId: sub.id, total: totals.total, balance: fromMinor(Math.max(0, toMinor(totals.total) - toMinor(amountPaid))), activated };
+  return { invoiceId: invoice.id, number, subscriptionId: sub.id, total: totals.total, balance: fromMinor(Math.max(0, toMinor(totals.total) - toMinor(amountPaid))), activated: true, coveredVisits };
 }
 
 export async function lockInvoice(tx: Tx, id: string): Promise<Invoice> {
@@ -191,7 +191,7 @@ export async function lockInvoice(tx: Tx, id: string): Promise<Invoice> {
   return row;
 }
 
-/** Records money received; activates the invoice's package when the rule is met. */
+/** Records money received against an invoice. A package already started at its sale; payment never changes it (except one left waiting from before). */
 export async function recordPayment(tx: Tx, input: { invoiceId: string; payment: PaymentInput; actor: Actor; rules: RuleValues; today: string }) {
   const invoice = await lockInvoice(tx, input.invoiceId);
   if (invoice.status === "void") throw new AppError("This invoice is void.");
@@ -217,7 +217,7 @@ export async function recordPayment(tx: Tx, input: { invoiceId: string; payment:
   await tx.update(invoices).set({ amountPaid, updatedAt: new Date() }).where(eq(invoices.id, invoice.id));
 
   let activated = false;
-  if (invoice.subscriptionId && shouldActivate({ total: invoice.total, amountPaid, rule: input.rules["billing.activation"], percent: input.rules["billing.activationPercent"] })) {
+  if (invoice.subscriptionId) {
     const sub = await lockSubscription(tx, invoice.subscriptionId);
     if (sub.status === "pending_payment") {
       await activateSubscription(tx, sub.id, input.rules, input.today, input.actor.id);

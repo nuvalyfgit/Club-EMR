@@ -253,7 +253,7 @@ describe("members", () => {
       await sellPackage(tx, { club, memberId: paid.id, planId: plan.id, discount: "0", payment: { amount: plan.price, method: "cash" }, actor: staff, rules, today, canDiscountAbove: false });
       await sellPackage(tx, { club, memberId: owes.id, planId: plan.id, discount: "0", payment: { amount: "500", method: "cash" }, actor: staff, rules, today, canDiscountAbove: false });
       const list = async (filter: Parameters<typeof listMembers>[1]["filter"]) =>
-        (await listMembers(tx, { q: t, todayDate: today, filter, endingDays: rules["alerts.expiryDays"] })).rows.map((x) => x.id).sort();
+        (await listMembers(tx, { q: t, todayDate: today, filter, alerts: rules })).rows.map((x) => x.id).sort();
       return {
         ids: { paid: paid.id, none: none.id, owes: owes.id },
         all: await list({}),

@@ -3,7 +3,7 @@ import "server-only";
 // Check-in and check-out. Both are safe to repeat: a double tap or a retry
 // after a lost connection returns the same open visit, and the member row is
 // locked first so two devices cannot open two visits or hold two credits.
-import { and, desc, eq, gte, isNotNull, isNull, lt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, isNotNull, isNull, lt, ne, or, sql } from "drizzle-orm";
 import type { Tx } from "@/lib/db";
 import { invoices, members, subscriptions, visitSessions } from "@/lib/db/schema";
 import type { RuleValues } from "@/lib/club-rules/registry";
@@ -13,7 +13,8 @@ import { toMinor } from "@/lib/money";
 import { addDaysToDateString, isValidTimeString, toZonedDateTime, zonedTimeToUtc } from "@/lib/time";
 import { decideCheckIn, durationMinutes, openedOnEarlierDay, pickSubscription, staleCloseInstant, visitsRemaining, withinHours } from "./visit-rules";
 import { formatDate } from "@/lib/format";
-import { consumeVisit, lockSubscription, releaseVisit, reserveVisit, reverseConsumedVisit, settleExpired } from "@/features/billing/subscriptions.service";
+import { dayRange } from "@/features/club/day-range";
+import { activatePending, consumeVisit, lockSubscription, releaseVisit, reserveVisit, reverseConsumedVisit, settleExpired } from "@/features/billing/subscriptions.service";
 
 export type Visit = typeof visitSessions.$inferSelect;
 export type Actor = { type: "staff" | "member" | "admin" | "system"; id: string | null };
@@ -26,6 +27,32 @@ export class NoPackageError extends AppError {
 }
 
 const MEMBER_NO_PACKAGE = "You have no visits available right now. Please see reception to renew your package or pay for a single visit.";
+
+/** The member's visit for today is complete (the club's one-visit-a-day rule). */
+export class VisitDoneError extends AppError {
+  constructor(byMember: boolean) {
+    super(byMember ? "Today's visit has been completed. Your next check-in will be available tomorrow." : "This member's visit today is already complete. The next check-in is available tomorrow.");
+  }
+}
+
+/** A visit that counts: not undone at the desk and not reversed by a manager. */
+const countedVisit = and(isNull(visitSessions.reversedAt), or(isNull(visitSessions.closedReason), ne(visitSessions.closedReason, "cancelled")));
+
+/**
+ * The member's completed visit today (club-local day), if any: checked in
+ * today and checked out, not undone or reversed. With the one-visit-a-day
+ * rule, no second check-in is allowed until tomorrow.
+ */
+export async function completedVisitToday(tx: Tx, memberId: string, today: string, timeZone: string): Promise<Visit | null> {
+  const range = dayRange(today, today, timeZone);
+  const [visit] = await tx
+    .select()
+    .from(visitSessions)
+    .where(and(eq(visitSessions.memberId, memberId), eq(visitSessions.status, "closed"), gte(visitSessions.checkInAt, range.from), lt(visitSessions.checkInAt, range.to), countedVisit))
+    .orderBy(desc(visitSessions.checkOutAt))
+    .limit(1);
+  return visit ?? null;
+}
 
 async function lockMember(tx: Tx, memberId: string) {
   const [member] = await tx.select({ id: members.id, status: members.status, clinicId: members.clinicId }).from(members).where(eq(members.id, memberId)).for("update").limit(1);
@@ -106,6 +133,11 @@ export async function checkIn(
     closedStale = existing;
   }
 
+  // One visit a day: checked out today means no new check-in until tomorrow (reception and the QR page alike).
+  if (input.rules["checkin.oncePerDay"] && (await completedVisitToday(tx, input.memberId, input.today, input.timeZone))) {
+    throw new VisitDoneError(byMember);
+  }
+
   if (byMember && input.rules["checkin.memberHoursOnly"]) {
     const nowTime = toZonedDateTime(input.now ?? new Date(), input.timeZone).time;
     if (!withinHours(nowTime, input.rules["checkin.openingTime"], input.rules["checkin.closingTime"])) {
@@ -130,6 +162,7 @@ export async function checkIn(
   }
 
   await settleExpired(tx, input.memberId, input.today, input.rules);
+  await activatePending(tx, { memberId: input.memberId, rules: input.rules, today: input.today, actor: input.actor.id });
   const subs = await tx
     .select()
     .from(subscriptions)
@@ -372,6 +405,48 @@ export async function visitTotals(tx: Tx, range: { from: Date; to: Date }, filte
     .from(visitSessions)
     .where(and(visitWhere(range, filter), isNull(visitSessions.reversedAt), sql`coalesce(${visitSessions.closedReason}, '') <> 'cancelled'`));
   return { visits: Number(row?.visits ?? 0), members: Number(row?.members ?? 0), avgMinutes: row?.avgMinutes == null ? null : Number(row.avgMinutes), open: Number(row?.open ?? 0) };
+}
+
+/**
+ * A package sold while today's visit waits to be billed covers that visit: it
+ * moves onto the package (the visit held while the member is inside, used
+ * once they have left), leaves "Visits to bill" and is never billed. Only
+ * today's visits with no invoice, and only while a package can give a visit
+ * today (one starting later leaves the visit to bill). Returns how many moved.
+ */
+export async function coverTodaysUnbilledVisits(tx: Tx, input: { memberId: string; today: string; timeZone: string; actor: string | null }): Promise<number> {
+  const range = dayRange(input.today, input.today, input.timeZone);
+  const waiting = await tx
+    .select()
+    .from(visitSessions)
+    .where(
+      and(
+        eq(visitSessions.memberId, input.memberId),
+        eq(visitSessions.billingStatus, "to_bill"),
+        isNull(visitSessions.invoiceId),
+        isNull(visitSessions.reversedAt),
+        gte(visitSessions.checkInAt, range.from),
+        lt(visitSessions.checkInAt, range.to),
+      ),
+    )
+    .orderBy(asc(visitSessions.checkInAt))
+    .for("update");
+  let covered = 0;
+  for (const visit of waiting) {
+    const subs = await tx
+      .select()
+      .from(subscriptions)
+      .where(and(eq(subscriptions.memberId, input.memberId), eq(subscriptions.status, "active")))
+      .for("update");
+    const usable = pickSubscription(subs, input.today);
+    if (!usable) break;
+    await tx.update(visitSessions).set({ billingStatus: "covered", subscriptionId: usable.id, updatedAt: new Date() }).where(eq(visitSessions.id, visit.id));
+    await reserveVisit(tx, usable, visit.id, input.actor);
+    if (visit.status === "closed") await consumeVisit(tx, usable.id, visit.id, input.actor);
+    covered += 1;
+  }
+  if (covered > 0) await notifyLive(tx, { c: waiting[0].clinicId, k: "visit", m: input.memberId });
+  return covered;
 }
 
 /** Visits that still need billing: no package covered them and no invoice was raised yet. */

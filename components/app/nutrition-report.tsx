@@ -44,7 +44,7 @@ export function ReportTable({ report, compact = false, sinceLastLabel = "since l
     <div className="overflow-x-auto">
       <table className="w-full text-left text-sm">
         <thead>
-          <tr className="border-b border-zinc-100 text-xs uppercase tracking-wider text-zinc-500 dark:border-zinc-800">
+          <tr className="border-b border-zinc-100 text-xs font-medium text-zinc-500 dark:border-zinc-800">
             <th className="py-3 pr-4 font-semibold">Measurement</th>
             <th className="py-3 pr-4 font-semibold">Result</th>
             <th className="py-3 pr-4 font-semibold">Category</th>

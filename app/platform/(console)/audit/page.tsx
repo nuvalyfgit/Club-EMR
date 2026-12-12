@@ -15,7 +15,7 @@ import { countPlatformAudit, listPlatformAudit, parsePlatformAuditFilter, platfo
 
 export const metadata = { title: "Audit trail · Super Admin" };
 
-const label = "block text-xs font-semibold uppercase tracking-wider text-zinc-500";
+const label = "block text-xs font-medium text-zinc-500";
 const control = cn(inputClass, "mt-1.5 h-11 normal-case tracking-normal");
 
 function summary(details: unknown): string {
@@ -46,7 +46,6 @@ export default async function PlatformAuditPage({ searchParams }: { searchParams
     <PageShell>
       <PageHeader
         icon={History}
-        eyebrow="Super Admin"
         title="Audit trail"
         description={`Every console action, newest first. Records cannot be edited or deleted. Times in ${tz}.`}
         actions={

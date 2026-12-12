@@ -17,8 +17,8 @@ export async function GET(_request: Request, { params }: { params: Promise<{ tok
     start_url: start,
     scope: start,
     display: "standalone",
-    background_color: "#f8fafc",
-    theme_color: "#0b7a78",
+    background_color: "#fafaf7",
+    theme_color: "#01787b",
     icons: [
       { src: "/icon.png", sizes: "512x512", type: "image/png", purpose: "any" },
       { src: "/apple-icon.png", sizes: "180x180", type: "image/png" },

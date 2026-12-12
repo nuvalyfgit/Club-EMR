@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { sql } from "drizzle-orm";
-import { AlarmClock, Building2, CalendarDays, CheckCircle2, Circle, DoorOpen, Gauge, Inbox, ListChecks, Receipt, Users } from "lucide-react";
+import { AlarmClock, Building2, CalendarDays, CheckCircle2, Circle, DoorOpen, Gauge, Inbox, ListChecks, ReceiptIndianRupee as Receipt, Users } from "lucide-react";
 import { DataTable } from "@/components/app/data-table";
 import { EmptyState, PageHeader, PageShell, Panel, StatCard } from "@/components/app/page";
 import { StatusBadge } from "@/components/app/status-badge";
@@ -75,7 +75,6 @@ export default async function AdminDashboardPage() {
     <PageShell>
       <PageHeader
         icon={Gauge}
-        eyebrow={ctx.orgName}
         title="Today across your clubs"
         description={clubs.length === ctx.clubs.length ? `All ${clubs.length} club${clubs.length === 1 ? "" : "s"}.` : `${clubs.length} of ${ctx.clubs.length} clubs selected.`}
       />
@@ -108,14 +107,14 @@ export default async function AdminDashboardPage() {
         </Panel>
       )}
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
         <StatCard label="Inside now" value={sum((d) => d.inside)} icon={DoorOpen} />
         <StatCard label="Visits today" value={sum((d) => d.visitsToday)} icon={Users} />
         <StatCard label="Collected today" value={acrossClubs((d) => d.collected)} icon={Receipt} hint={sum((d) => d.toBill) ? `${sum((d) => d.toBill)} visits to bill` : undefined} />
         <StatCard label="Waiting for approval" value={sum((d) => d.pending)} icon={Inbox} hint={sum((d) => d.renewals) ? `${sum((d) => d.renewals)} renewals due` : undefined} />
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-3">
+      <div className="grid grid-cols-3 gap-3 sm:gap-4">
         <StatCard
           label="Collected this month"
           value={acrossClubs((d) => d.mtd.collected)}

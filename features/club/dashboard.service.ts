@@ -17,28 +17,55 @@ export type RenewalAlert = {
   packageName: string;
   endsOn: string | null;
   remaining: number;
-  /** ended: the last day has passed (not renewed); expiring: ends within the alert window; low_visits: nearly used up. */
-  reason: "ended" | "expiring" | "low_visits";
-  /** Negative once the package has ended (-5 = ended 5 days ago). */
+  /** expiring: ends within the alert window; low_visits: nearly or fully used up. */
+  reason: "expiring" | "low_visits";
   daysLeft: number | null;
 };
 
-/** "ends today", "ends in 3 days", "ended 5 days ago", "2 visits left". */
+/** "ends today", "ends in 3 days", "2 visits left", "no visits left". */
 export function alertText(a: Pick<RenewalAlert, "reason" | "daysLeft" | "remaining">): string {
-  if (a.reason === "ended" && a.daysLeft !== null) {
-    const ago = -a.daysLeft;
-    return ago === 1 ? "ended yesterday" : `ended ${ago} days ago`;
-  }
   if (a.reason === "expiring" && a.daysLeft !== null) return a.daysLeft === 0 ? "ends today" : `ends in ${a.daysLeft} day${a.daysLeft === 1 ? "" : "s"}`;
-  return `${a.remaining} visit${a.remaining === 1 ? "" : "s"} left`;
+  return a.remaining === 0 ? "no visits left" : `${a.remaining} visit${a.remaining === 1 ? "" : "s"} left`;
 }
 
 /**
- * Members whose active package ends within the alert window or is nearly used
- * up, and who have not already bought the next one.
+ * "Ending soon", the one definition used by the dashboard, Renewals, the
+ * Members filter, exports and the daily email: a package running today (not
+ * past its last day) that ends within the club's alert days or has its
+ * low-visits number or fewer left, for an active member who has not already
+ * bought the next package. A package past its last day is "Ended, not
+ * renewed" instead. `sub` is the SQL name of the subscriptions row.
  */
-export async function renewalAlerts(tx: Tx, today: string, rules: RuleValues, limit = 100): Promise<RenewalAlert[]> {
+export function endingSoonSql(sub: string, today: string, rules: Pick<RuleValues, "alerts.expiryDays" | "alerts.lowVisits">) {
+  const s = sql.raw(sub);
   const horizon = addDaysToDateString(today, rules["alerts.expiryDays"]);
+  return sql`(${s}.status = 'active'
+    and (${s}.starts_on is null or ${s}.starts_on <= ${today})
+    and (${s}.ends_on is null or ${s}.ends_on >= ${today})
+    and (${s}.ends_on <= ${horizon} or (${s}.visits_allocated - ${s}.visits_consumed - ${s}.visits_reserved) <= ${rules["alerts.lowVisits"]})
+    and exists (select 1 from app.members em where em.id = ${s}.member_id and em.status = 'active')
+    and not exists (
+      select 1 from app.subscriptions nx
+      where nx.member_id = ${s}.member_id and nx.id <> ${s}.id
+        and nx.status in ('active', 'pending_payment') and (nx.starts_on is null or nx.starts_on > ${today})
+    ))`;
+}
+
+/** The same words wherever "ending soon" is shown. */
+export function endingSoonDescription(rules: Pick<RuleValues, "alerts.expiryDays" | "alerts.lowVisits">): string {
+  const d = rules["alerts.expiryDays"];
+  const n = rules["alerts.lowVisits"];
+  return `Packages that end within ${d} day${d === 1 ? "" : "s"} or have ${n} or fewer visit${n === 1 ? "" : "s"} left, not yet renewed.`;
+}
+
+/** How many members are "ending soon" (see endingSoonSql). */
+export async function countEndingSoon(tx: Tx, today: string, rules: RuleValues): Promise<number> {
+  const [row] = await tx.select({ n: sql<number>`count(distinct ${subscriptions.memberId})::int` }).from(subscriptions).where(endingSoonSql('"subscriptions"', today, rules));
+  return Number(row?.n ?? 0);
+}
+
+/** The members "ending soon" (see endingSoonSql), soonest end first, one row per member. */
+export async function renewalAlerts(tx: Tx, today: string, rules: RuleValues, limit = 100): Promise<RenewalAlert[]> {
   const rows = await tx
     .select({
       memberId: members.id,
@@ -53,19 +80,11 @@ export async function renewalAlerts(tx: Tx, today: string, rules: RuleValues, li
     })
     .from(subscriptions)
     .innerJoin(members, eq(members.id, subscriptions.memberId))
-    .where(
-      and(
-        eq(subscriptions.status, "active"),
-        eq(members.status, "active"),
-        sql`(${subscriptions.startsOn} is null or ${subscriptions.startsOn} <= ${today})`,
-        sql`(${subscriptions.endsOn} <= ${horizon} or (${subscriptions.visitsAllocated} - ${subscriptions.visitsConsumed} - ${subscriptions.visitsReserved}) <= ${rules["alerts.lowVisits"]})`,
-        // Not already renewed: no other package starting later or waiting for payment.
-        sql`not exists (select 1 from app.subscriptions s2 where s2.member_id = ${subscriptions.memberId} and s2.id <> ${subscriptions.id} and s2.status in ('active','pending_payment') and (s2.starts_on is null or s2.starts_on > ${today}))`,
-      ),
-    )
-    .orderBy(subscriptions.endsOn)
+    .where(endingSoonSql('"subscriptions"', today, rules))
+    .orderBy(subscriptions.endsOn, members.fullName)
     .limit(limit);
-  return rows.map((r) => {
+  const seen = new Set<string>();
+  return rows.filter((r) => !seen.has(r.memberId) && seen.add(r.memberId)).map((r) => {
     const remaining = visitsRemaining(r);
     const daysLeft = r.endsOn ? daysBetween(today, r.endsOn) : null;
     return {
@@ -76,7 +95,7 @@ export async function renewalAlerts(tx: Tx, today: string, rules: RuleValues, li
       packageName: (r.planSnapshot as { name?: string } | null)?.name ?? "Package",
       endsOn: r.endsOn,
       remaining,
-      reason: daysLeft !== null && daysLeft < 0 ? "ended" : daysLeft !== null && daysLeft <= rules["alerts.expiryDays"] ? "expiring" : "low_visits",
+      reason: daysLeft !== null && daysLeft <= rules["alerts.expiryDays"] ? "expiring" : "low_visits",
       daysLeft,
     };
   });

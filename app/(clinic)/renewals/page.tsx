@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Avatar } from "@/components/app/avatar";
 import { AlarmClock, MessageCircle, PhoneCall, UserX } from "lucide-react";
 import { buttonClass, ButtonLink } from "@/components/app/buttons";
 import { DataTable } from "@/components/app/data-table";
@@ -9,7 +10,7 @@ import { TabNav } from "@/components/app/tabs";
 import { can, requireClinic } from "@/lib/auth/clinic-session";
 import { formatDate, formatRelative } from "@/lib/format";
 import { whatsappLink, formatMobile } from "@/lib/phone";
-import { alertText, renewalAlerts } from "@/features/club/dashboard.service";
+import { alertText, countEndingSoon, endingSoonDescription, renewalAlerts } from "@/features/club/dashboard.service";
 import { countLapsed, followupsDue, lapsedMembers, latestFollowups, FOLLOWUP_TOPIC_LABELS, type FollowupTopic } from "@/features/club/renewals.service";
 import { withClub } from "@/features/club/page-data";
 import { FollowupDialog } from "./FollowupDialog";
@@ -32,9 +33,10 @@ export default async function RenewalsPage({ searchParams }: { searchParams: Pro
     const soon = tab === "soon" ? await renewalAlerts(tx, today, rules, SOON_MAX) : [];
     const lapsed = tab === "lapsed" ? await lapsedMembers(tx, today, days, PAGE_SIZE, offset) : [];
     const lapsedTotal = await countLapsed(tx, today, days);
+    const soonTotal = await countEndingSoon(tx, today, rules);
     const due = await followupsDue(tx, today, 200);
     const soonFollowups = await latestFollowups(tx, soon.map((s) => s.memberId));
-    return { club, rules, today, soon, lapsed, lapsedTotal, due, soonFollowups };
+    return { club, rules, today, soon, soonTotal, lapsed, lapsedTotal, due, soonFollowups };
   });
   const firstName = (name: string) => name.split(" ")[0];
   const club = data.club.displayName;
@@ -44,10 +46,13 @@ export default async function RenewalsPage({ searchParams }: { searchParams: Pro
     </a>
   );
   const memberCell = (r: { memberId: string; fullName: string; memberCode: string; mobile: string }) => (
-    <Link href={`/members/${r.memberId}`} className="hover:underline">
-      <span className="font-medium text-zinc-900 dark:text-zinc-100">{r.fullName}</span>
-      <span className="block text-xs text-zinc-500">
-        <span className="font-mono">{r.memberCode}</span> · {formatMobile(r.mobile)}
+    <Link href={`/members/${r.memberId}`} className="group flex items-center gap-3">
+      <Avatar name={r.fullName} />
+      <span className="min-w-0">
+        <span className="block font-medium text-zinc-900 group-hover:underline dark:text-zinc-100">{r.fullName}</span>
+        <span className="block text-xs text-zinc-500">
+          <span className="font-mono">{r.memberCode}</span> · {formatMobile(r.mobile)}
+        </span>
       </span>
     </Link>
   );
@@ -64,24 +69,24 @@ export default async function RenewalsPage({ searchParams }: { searchParams: Pro
 
   return (
     <PageShell>
-      <PageHeader icon={AlarmClock} eyebrow={club} title="Renewals" description="Packages running out, members whose package ended without a renewal, and the follow-ups agreed with them." />
+      <PageHeader icon={AlarmClock} title="Renewals" description="Who to remind before their package runs out, and who to call back." />
 
       <TabNav
         label="Renewal lists"
         active={tab}
         tabs={[
-          { key: "soon", label: "Ending soon", href: "/renewals" },
+          { key: "soon", label: "Ending soon", href: "/renewals", badge: data.soonTotal ? <StatusBadge tone="warning">{data.soonTotal}</StatusBadge> : undefined },
           { key: "lapsed", label: "Ended, not renewed", href: `/renewals?tab=lapsed&days=${days}`, badge: data.lapsedTotal ? <StatusBadge tone="warning">{data.lapsedTotal}</StatusBadge> : undefined },
           { key: "today", label: "Call today", href: "/renewals?tab=today", badge: data.due.length ? <StatusBadge tone="danger">{data.due.length}</StatusBadge> : undefined },
         ]}
       />
 
       {tab === "soon" && (
-        <Panel flush title="Ending soon" description={`Running packages that end within ${data.rules["alerts.expiryDays"]} days, have ${data.rules["alerts.lowVisits"]} or fewer visits left, or have already ended, with no renewal bought.`}>
+        <Panel flush title="Ending soon" description={`${endingSoonDescription(data.rules)} A package past its last day moves to "Ended, not renewed".`}>
           <DataTable
             rows={data.soon}
             rowKey={(r) => r.memberId}
-            empty={<EmptyState icon={AlarmClock} title="Nothing is running out" description="Members whose package is about to end appear here." />}
+            empty={<EmptyState icon={AlarmClock} title="No one is running low" description="Members near the end of their package show up here, so you can call before it lapses." />}
             columns={[
               { key: "member", header: "Member", sortValue: (r) => r.fullName, cell: memberCell },
               { key: "package", header: "Package", hideOnMobile: true, cell: (r) => r.packageName },
@@ -89,7 +94,7 @@ export default async function RenewalsPage({ searchParams }: { searchParams: Pro
                 key: "when",
                 header: "Status",
                 sortValue: (r) => r.daysLeft,
-                cell: (r) => <StatusBadge tone={r.reason === "ended" ? "danger" : r.reason === "expiring" ? "warning" : "info"}>{alertText(r)}</StatusBadge>,
+                cell: (r) => <StatusBadge tone={r.reason === "expiring" ? "warning" : "info"}>{alertText(r)}</StatusBadge>,
               },
               { key: "follow", header: "Last follow-up", hideOnMobile: true, cell: (r) => followCell(data.soonFollowups.get(r.memberId)) },
               {
@@ -183,7 +188,7 @@ export default async function RenewalsPage({ searchParams }: { searchParams: Pro
           <DataTable
             rows={data.due}
             rowKey={(r) => r.memberId}
-            empty={<EmptyState icon={PhoneCall} title="No calls planned" description="When you log a follow-up with a date to try again, the member appears here on that day." />}
+            empty={<EmptyState icon={PhoneCall} title="No calls planned for today" description="When you note a follow-up with a date, the member comes back here on that day." />}
             columns={[
               { key: "member", header: "Member", sortValue: (r) => r.fullName, cell: memberCell },
               { key: "topic", header: "About", hideOnMobile: true, cell: (r) => FOLLOWUP_TOPIC_LABELS[r.topic as FollowupTopic] ?? r.topic },

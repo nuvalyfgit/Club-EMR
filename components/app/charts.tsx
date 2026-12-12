@@ -4,7 +4,29 @@
 // (CSS variables), so a chart looks native in every panel and theme.
 import { Bar, BarChart, CartesianGrid, Legend, Line, LineChart, ReferenceArea, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
-const SERIES_COLOURS = ["var(--accent-solid)", "var(--color-amber-500)", "var(--color-emerald-500)", "var(--color-rose-500)"];
+// Second and later series stay clear of all three panel accents (teal, green, ink).
+const SERIES_COLOURS = ["var(--accent-solid)", "var(--color-amber-500)", "var(--color-sky-500)", "var(--color-rose-500)"];
+
+/**
+ * Axis ticks at round steps (0, 5,000, 10,000…, never 5,500 or 16,500): the
+ * step is 1, 2, 2.5 or 5 times a power of ten, about four steps to the top.
+ */
+export function roundTicks(max: number): number[] {
+  if (!(max > 0)) return [0, 1];
+  const raw = max / 4;
+  const power = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * power).find((s) => s >= raw) ?? 10 * power;
+  const whole = step >= 1 ? step : 1;
+  const ticks: number[] = [];
+  for (let t = 0; t < max + whole; t += whole) ticks.push(Math.round(t));
+  return ticks;
+}
+
+/** ₹5k, ₹1.5L: Indian short forms for an axis. Plain counts stay as they are. */
+function axisLabel(value: number, prefix: string): string {
+  if (!prefix) return value.toLocaleString("en-IN");
+  return `${prefix}${new Intl.NumberFormat("en-IN", { notation: "compact", maximumFractionDigits: 1 }).format(value)}`;
+}
 
 export function BarChartPanel({
   data,
@@ -23,19 +45,24 @@ export function BarChartPanel({
   valuePrefix?: string;
 }) {
   if (data.length === 0) {
-    return <p className="py-10 text-center text-sm text-zinc-500">No data for this period.</p>;
+    return <p className="py-10 text-center text-sm text-zinc-500">Nothing in these dates yet.</p>;
   }
+  const max = Math.max(
+    0,
+    ...data.map((row) => (stacked ? bars.reduce((sum, b) => sum + Number(row[b.key] ?? 0), 0) : Math.max(...bars.map((b) => Number(row[b.key] ?? 0))))),
+  );
+  const ticks = roundTicks(max);
   return (
     <div style={{ height }} className="w-full text-xs">
       <ResponsiveContainer width="100%" height="100%">
         <BarChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: -12 }}>
           <CartesianGrid vertical={false} stroke="currentColor" strokeOpacity={0.08} />
           <XAxis dataKey={xKey} tickLine={false} axisLine={false} tick={{ fill: "currentColor", opacity: 0.6 }} minTickGap={12} />
-          <YAxis tickLine={false} axisLine={false} tick={{ fill: "currentColor", opacity: 0.6 }} allowDecimals={false} />
+          <YAxis tickLine={false} axisLine={false} tick={{ fill: "currentColor", opacity: 0.6 }} allowDecimals={false} ticks={ticks} domain={[0, ticks[ticks.length - 1]]} tickFormatter={(v: number) => axisLabel(v, valuePrefix)} width={valuePrefix ? 52 : 40} />
           <Tooltip
             cursor={{ fill: "currentColor", opacity: 0.05 }}
             contentStyle={{ borderRadius: 12, border: "1px solid rgb(228 228 231)", fontSize: 12 }}
-            formatter={(value) => (value === null || value === undefined ? "hidden" : `${valuePrefix}${typeof value === "number" ? value.toLocaleString() : value}`)}
+            formatter={(value) => (value === null || value === undefined ? "hidden" : `${valuePrefix}${typeof value === "number" ? value.toLocaleString("en-IN") : value}`)}
           />
           {bars.length > 1 && <Legend iconType="circle" wrapperStyle={{ fontSize: 12 }} />}
           {bars.map((bar, i) => (

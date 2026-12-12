@@ -9,14 +9,15 @@
 // masked name is shown until the person confirms by checking in. Only then is
 // the phone remembered.
 import { z } from "zod";
+import { HEARD_FROM } from "@/features/members/heard-from";
 import { cookies } from "next/headers";
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { fail, formDataToObject, fromZodError, ok, type ActionResult } from "@/lib/action-result";
 import { recordAudit } from "@/lib/audit";
 import { verifyCheckinCode } from "@/lib/checkin-code";
 import { DEFAULT_COUNTRY_CODE } from "@/lib/config";
 import { withAppConnection, withClinic, type Tx } from "@/lib/db";
-import { memberConsents, members, registrationRequests, subscriptions } from "@/lib/db/schema";
+import { memberConsents, members, registrationRequests, subscriptions, visitSessions } from "@/lib/db/schema";
 import { AppError, errorToResult } from "@/lib/errors";
 import { formatDate, formatTime } from "@/lib/format";
 import { fmt, isLang, type MemberText } from "@/lib/i18n/member";
@@ -28,7 +29,7 @@ import { getRequestMeta } from "@/lib/request";
 import { registrationCookieName } from "@/lib/member-link";
 import { toZonedDateTime } from "@/lib/time";
 import { checkbox, optionalEmail, optionalInt, optionalNumber, optionalText, requiredText, stringList } from "@/lib/validation";
-import { checkIn, checkOut } from "@/features/attendance/attendance.service";
+import { checkIn, checkOut, VisitDoneError } from "@/features/attendance/attendance.service";
 import { formatDuration, visitsRemaining } from "@/features/attendance/visit-rules";
 import { getCheckinSecret } from "@/features/clubs/club.service";
 import { findMembersByMobile, type Member } from "@/features/members/members.service";
@@ -213,6 +214,8 @@ const registerFields = {
   heightCm: optionalNumber(50, 250, "Height"),
   dateOfBirth: optionalDate,
   referredBy: optionalText(200),
+  // Absent: the form did not ask. Empty: asked and left blank (refused when the club asks it).
+  heardFrom: z.union([z.literal(""), z.enum(HEARD_FROM)]).optional().transform((v) => (v === undefined ? undefined : v || null)),
   emergencyName: optionalText(100),
   emergencyMobile: optionalMobile,
   guardianName: optionalText(100),
@@ -277,6 +280,7 @@ export async function registerMemberAction(raw: FormData): Promise<ActionResult<
             noticeVersion: input.noticeVersion,
             dateOfBirth: input.dateOfBirth ?? null,
             referredBy: input.referredBy ?? null,
+            heardFrom: input.heardFrom,
             details: detailsOf(input),
             language: lang,
             guardianConsent: input.guardianConsent,
@@ -327,6 +331,7 @@ export async function resubmitRegistrationAction(raw: FormData): Promise<ActionR
           heightCm: input.heightCm,
           dateOfBirth: input.dateOfBirth ?? null,
           referredBy: input.referredBy ?? null,
+          heardFrom: input.heardFrom,
           details: detailsOf(input),
           language: lang,
           guardianConsent: input.guardianConsent,
@@ -347,25 +352,51 @@ export async function resubmitRegistrationAction(raw: FormData): Promise<ActionR
 // ---------------------------------------------------------------------------
 
 export type VisitSummary = { checkedIn: string; checkedOut: string; duration: string | null; visits: string | null; validUntil: string | null };
-export type VisitResult = { message: string; warning: string | null; summary: VisitSummary | null };
+/** `note`: a small celebration (a round-number visit), shown softly under the message. */
+export type VisitResult = { message: string; warning: string | null; summary: VisitSummary | null; note?: string | null };
+
+/** Visits worth a word of thanks: the 25th and the 50th (client's choice). */
+function isMilestone(n: number): boolean {
+  return n === 25 || n === 50;
+}
 
 /** Checks the member in (closing a visit left open on an earlier day first). */
 async function doCheckIn(tx: Tx, member: Member, scope: Awaited<ReturnType<typeof clubScope>>, t: MemberText, meta: Awaited<ReturnType<typeof getRequestMeta>>): Promise<VisitResult> {
   const { club: info, rules, today } = scope;
-  const { visit, replayed, closedStale, overdue } = await checkIn(tx, { memberId: member.id, source: "member", actor: { type: "member", id: null }, today, rules, timeZone: info.timezone });
+  let checked: Awaited<ReturnType<typeof checkIn>>;
+  try {
+    checked = await checkIn(tx, { memberId: member.id, source: "member", actor: { type: "member", id: null }, today, rules, timeZone: info.timezone });
+  } catch (error) {
+    // Today's visit is already complete (one visit a day): not an error; the page then shows it.
+    if (error instanceof VisitDoneError) return { message: t.visitDoneText, warning: null, summary: null };
+    throw error;
+  }
+  const { visit, replayed, closedStale, overdue } = checked;
   if (closedStale) {
     await recordAudit(tx, { clinicId: info.id, actorType: "system", action: "CHECK_OUT", targetType: "visit", targetId: closedStale.id, memberId: member.id, details: { source: "auto", reason: "left open from an earlier day" } });
   }
   if (!replayed) await recordAudit(tx, { clinicId: info.id, actorType: "member", action: "CHECK_IN", targetType: "visit", targetId: visit.id, memberId: member.id, details: { source: "member", billingStatus: visit.billingStatus }, meta });
+  // "Visit 4 of 10": where they are on the package, said at the moment it matters.
+  const [sub] = !replayed && visit.subscriptionId ? await tx.select().from(subscriptions).where(eq(subscriptions.id, visit.subscriptionId)).limit(1) : [];
   const message = replayed
     ? t.alreadyIn
     : closedStale
       ? fmt(t.closedStaleAndIn, { date: day(closedStale.checkInAt, info.timezone) })
       : visit.billingStatus === "to_bill"
         ? t.checkedInPay
-        : t.checkedIn;
+        : sub
+          ? fmt(t.checkedInVisit, { n: sub.visitsConsumed + sub.visitsReserved, total: sub.visitsAllocated })
+          : t.checkedIn;
   const warning = rules["checkin.dues"] !== "off" && toMinor(overdue) > 0 ? fmt(t.overdueWarn, { amount: formatMoney(overdue, info.currency) }) : null;
-  return { message, warning, summary: null };
+  let note: string | null = null;
+  if (!replayed) {
+    const [row] = await tx
+      .select({ n: sql<number>`count(*)::int` })
+      .from(visitSessions)
+      .where(and(eq(visitSessions.memberId, member.id), isNull(visitSessions.reversedAt), sql`coalesce(${visitSessions.closedReason}, '') <> 'cancelled'`));
+    if (row && isMilestone(Number(row.n))) note = fmt(t.milestone, { n: Number(row.n) });
+  }
+  return { message, warning, summary: null, note };
 }
 
 const visitSchema = z.object({ qrToken, code: codeField, reconsent: checkbox });

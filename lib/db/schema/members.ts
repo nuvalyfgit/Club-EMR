@@ -38,8 +38,10 @@ export const members = appSchema.table(
     weightKg: numeric("weight_kg", { precision: 5, scale: 1 }),
     heightCm: numeric("height_cm", { precision: 5, scale: 1 }),
     notes: encryptedText("members", "notes"),
-    /** Who invited them ("Invited by" at registration). */
+    /** Who referred them ("Who referred you?" at registration). */
     referredBy: varchar("referred_by", { length: 200 }),
+    /** How they heard about the club (HEARD_FROM keys: friend, social, ...). */
+    heardFrom: varchar("heard_from", { length: 30 }),
     /** The coach looking after them (a club user). */
     coachId: uuid("coach_id"),
     /** Emergency contact, guardian (under 18) and health declaration. Encrypted. */
@@ -106,6 +108,7 @@ export const registrationRequests = appSchema.table(
     heightCm: numeric("height_cm", { precision: 5, scale: 1 }),
     extra: jsonb("extra").$type<Record<string, string>>(),
     referredBy: varchar("referred_by", { length: 200 }),
+    heardFrom: varchar("heard_from", { length: 30 }),
     /** Emergency contact, guardian and health declaration from the form. Encrypted. */
     details: encryptedJson<MemberDetails>("registration_requests", "details"),
     consentGiven: boolean("consent_given").notNull(),

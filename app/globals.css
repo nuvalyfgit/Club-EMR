@@ -7,7 +7,7 @@
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-sans);
+  --font-sans: var(--font-inter), var(--font-devanagari), ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-geist-mono);
   --font-heading: var(--font-sans);
   --color-sidebar-ring: var(--sidebar-ring);
@@ -133,50 +133,67 @@
    Each panel layout sets data-accent; shared components read these variables,
    so all panels share one look and differ only in accent colour.
    --------------------------------------------------------------------------- */
+/* The palette comes from the NuvaLyf logo (public/brand), sampled from the
+   PNGs: the ink of "Nuva", the teal stethoscope and the green of "Lyf".
+   Each panel takes one of the three, so every panel is plainly the same
+   brand and still tells you at a glance where you are. */
 :root {
-  /* Sampled from the NuvaLyf logo. The gradient's green end is darkened from
-     the logo's #55a383 so white text on it stays above 4.5:1. */
-  --brand-teal: #0b7a78;
-  --brand-green: #2f7d5f;
-  --brand-slate: #22303a;
+  --brand-ink: #243039; /* "Nuva" */
+  --brand-teal: #01787b; /* the stethoscope */
+  --brand-green-light: #56a184; /* "Lyf", as drawn: too light for white text */
+  --brand-green: #2f7d5f; /* "Lyf", deepened so white text passes 4.5:1 */
+  /* Page background: a warm off-white, like paper, not a tinted wash. */
+  --paper: oklch(0.984 0.003 95);
 }
 
-/* The club panel and member pages wear the brand colours. */
+/* Clubs and member pages: the stethoscope teal. */
 :root,
 [data-accent="clinic"] {
   --accent-from: var(--brand-teal);
-  --accent-to: var(--brand-green);
+  --accent-to: var(--brand-teal);
   --accent-solid: var(--brand-teal);
-  --accent-soft: var(--color-teal-50);
-  --accent-soft-border: var(--color-teal-200);
-  --accent-text: var(--color-teal-800);
-  --accent-page-from: var(--color-teal-50);
-  --accent-page-to: var(--color-emerald-50);
+  --accent-soft: #edf6f6;
+  --accent-soft-border: #b8d9da;
+  --accent-text: #016062;
+  --accent-page-from: var(--paper);
+  --accent-page-to: var(--paper);
   --accent-shadow: color-mix(in oklab, var(--brand-teal) 25%, transparent);
+  --accent-hover: color-mix(in oklab, var(--brand-teal) 86%, black);
 }
 
+/* Head office (Admin): the green of "Lyf". */
 [data-accent="admin"] {
-  --accent-from: var(--color-indigo-600);
-  --accent-to: var(--color-blue-700);
-  --accent-solid: var(--color-indigo-600);
-  --accent-soft: var(--color-indigo-50);
-  --accent-soft-border: var(--color-indigo-200);
-  --accent-text: var(--color-indigo-800);
-  --accent-page-from: var(--color-indigo-50);
-  --accent-page-to: var(--color-blue-50);
-  --accent-shadow: color-mix(in oklab, var(--color-indigo-600) 25%, transparent);
+  --accent-from: var(--brand-green);
+  --accent-to: var(--brand-green);
+  --accent-solid: var(--brand-green);
+  --accent-soft: #f0f6f4;
+  --accent-soft-border: #c5dbd2;
+  --accent-text: #26644c;
+  --accent-page-from: var(--paper);
+  --accent-page-to: var(--paper);
+  --accent-shadow: color-mix(in oklab, var(--brand-green) 25%, transparent);
+  --accent-hover: color-mix(in oklab, var(--brand-green) 86%, black);
 }
 
+/* NuvaLyf's own console (Super Admin): the ink of "Nuva". */
 [data-accent="platform"] {
-  --accent-from: var(--color-violet-600);
-  --accent-to: var(--color-indigo-600);
-  --accent-solid: var(--color-violet-600);
-  --accent-soft: var(--color-violet-50);
-  --accent-soft-border: var(--color-violet-200);
-  --accent-text: var(--color-violet-700);
-  --accent-page-from: var(--color-violet-50);
-  --accent-page-to: var(--color-indigo-50);
-  --accent-shadow: color-mix(in oklab, var(--color-violet-500) 25%, transparent);
+  --accent-from: var(--brand-ink);
+  --accent-to: var(--brand-ink);
+  --accent-solid: var(--brand-ink);
+  --accent-soft: #eef0f2;
+  --accent-soft-border: #c2c8cd;
+  --accent-text: var(--brand-ink);
+  --accent-page-from: var(--paper);
+  --accent-page-to: var(--paper);
+  --accent-shadow: color-mix(in oklab, var(--brand-ink) 25%, transparent);
+  /* Ink is nearly black already: hover lightens instead. */
+  --accent-hover: color-mix(in oklab, var(--brand-ink) 85%, white);
+}
+
+/* On a dark page the ink would disappear: a lighter slate of the same hue. */
+.dark [data-accent="platform"] {
+  --accent-solid: #56697a;
+  --accent-hover: color-mix(in oklab, #56697a 85%, white);
 }
 
 .dark,
@@ -186,30 +203,26 @@
   --accent-text: color-mix(in oklab, var(--accent-solid) 55%, white);
 }
 
-@utility accent-gradient {
+/* The gradient belongs to the logo only. Everything else is flat colour:
+   gradients on every button and tile read as a template. */
+@utility brand-gradient {
   background-image: linear-gradient(to bottom right, var(--accent-from), var(--accent-to));
 }
 
+@utility accent-gradient {
+  background-color: var(--accent-solid);
+}
+
 @utility accent-gradient-x {
-  background-image: linear-gradient(to right, var(--accent-from), var(--accent-to));
+  background-color: var(--accent-solid);
 }
 
 @utility accent-page {
-  background-image: linear-gradient(
-    to bottom right,
-    var(--accent-page-from),
-    var(--color-zinc-50),
-    var(--accent-page-to)
-  );
+  background-color: var(--paper);
 }
 
 .dark .accent-page {
-  background-image: linear-gradient(
-    to bottom right,
-    var(--color-zinc-950),
-    var(--color-zinc-900),
-    var(--color-zinc-950)
-  );
+  background-color: var(--color-zinc-950);
 }
 
 /* Text in form fields: 16 px on phones, so iOS Safari does not zoom the page

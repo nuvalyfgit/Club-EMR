@@ -35,7 +35,7 @@ export default async function PrintInvoicePage({ params, searchParams }: { param
   const { club, found } = data;
   const doc = invoiceDocument({ invoice: found.invoice, payments: found.payments, package: found.package, currency: club.currency });
   const tz = club.timezone;
-  const money = (v: string) => formatMoney(v, club.currency);
+  const money = (v: string) => formatMoney(v, club.currency, { exact: true });
   const address = [club.addressLine, club.city].filter(Boolean).join(", ");
   const contact = [club.phone, club.email].filter(Boolean).join(" · ");
   const lineValue = (l: InvoiceLine) => `${l.minus ? "− " : ""}${money(l.amount)}`;
